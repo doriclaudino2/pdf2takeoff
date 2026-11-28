@@ -256,6 +256,11 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l4-1L20 7a2.1 2.1 0 0 0-3-3L5 16l-1 4z"/><path d="M14 6l4 4"/></svg>
           <span class="tip" aria-hidden="true">Note <kbd>T</kbd></span>
         </button>
+        <span class="rail-gap" aria-hidden="true"></span>
+        <button class="tool" type="button" data-tool="erase" aria-label="Erase a point: tap a dot on a shape and the shape closes around the gap (E)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l16 16"/><circle cx="7" cy="7" r="2.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/><circle cx="17" cy="17" r="2.2" fill="currentColor" stroke="none"/></svg>
+          <span class="tip" aria-hidden="true">Erase <kbd>E</kbd></span>
+        </button>
       </nav>
 
       <main id="workspace">
@@ -296,6 +301,8 @@
           <button type="button" id="undoBtn" aria-label="Undo (Ctrl+Z)" title="Nothing to undo" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
           <button type="button" id="redoBtn" aria-label="Redo (Ctrl+Shift+Z)" title="Nothing to redo" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
         </div>
+
+        <button type="button" id="closeShapeBtn" class="hidden" aria-label="Close the shape you are drawing">✓ Fechar área</button>
 
         <div class="scan-card hidden" id="scanCard" role="dialog" aria-label="Scan results">
           <span class="n" id="scanCount"></span>

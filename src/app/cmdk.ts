@@ -28,6 +28,7 @@ const TOOLS: [ToolId, string, string][] = [
   ['angle', 'Angle', 'G'],
   ['count', 'Count', 'N'],
   ['scan', 'Scan (count every match)', 'S'],
+  ['erase', 'Erase a point', 'E'],
   ['note', 'Note', 'T'],
 ];
 

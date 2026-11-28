@@ -3,11 +3,11 @@
 
 import { state, emit, nextId, type Pt, type Markup, type ScaleCheck, defaultLabel, distPt, calibrationForMarkup, metersPerPtForRatioOn, ratioOn } from './state';
 import { openScanReview, isDoubtful } from './scanreview';
-import { eventToView, viewToPdf, isTypingTarget, getPageTextItems, getPageVector, getPageAnnotations, getPdfDoc, getFillLayers } from './viewer';
+import { eventToView, viewToPdf, pdfToView, isTypingTarget, getPageTextItems, getPageVector, getPageAnnotations, getPdfDoc, getFillLayers } from './viewer';
 import { fillMergesRooms, NOT_A_ROOM_NAME } from '../engine/cad-layers';
 import { dimensionScale, shxWords, checkAgainstDimensions, type DimensionScale } from '../engine/dimensions';
 import { doorBridgesFor } from '../engine/fill-vector';
-import { renderMarkups, renderPreview, type PreviewSpec } from './render';
+import { renderMarkups, renderPreview, nextAreaFill, type PreviewSpec } from './render';
 import { pushHistory, undoHistory, redoHistory, setDraftUndoState } from './history';
 import { compareState } from './compare';
 import { scanForSimilar } from '../engine/scan';
@@ -48,6 +48,7 @@ const HINTS: Record<string, string> = {
   angle: 'Click the corner vertex, then one point on each ray',
   note: 'Click where the note belongs, then type the text in the list (rename)',
   fill: 'Click inside a room or slab — the fill reads its area off the walls',
+  erase: 'Tap a dot on a shape to erase it — the shape closes around the gap',
   viewport: 'Outline a region drawn at a different scale (e.g. a 1:20 detail), then pick its scale',
   scan: 'Click one instance of a repeated symbol; the scan finds and counts every match on the page',
 };
@@ -59,6 +60,30 @@ let draftRedo: Pt[] = [];
 let cursor: Pt | null = null;
 let calibFirst: Pt | null = null;
 let pendingCalib: { a: Pt; b: Pt } | null = null;
+
+/**
+ * Pan is a detour, not a destination: switching to the Pan tool (V, or the
+ * toolbar button) stashes the tool that was active — plus any shape in
+ * progress — and switching back (V again, or tapping that tool) restores
+ * both. Before this, Pan silently discarded the active tool and wiped the
+ * draft, so panning mid-shape lost the work. Pan mode (H, the hand button)
+ * never changes state.tool, so it needs no stash of its own.
+ */
+let panReturn: { tool: typeof state.tool; draft: Pt[]; draftRedo: Pt[] } | null = null;
+
+/** Leave Pan and go back to the stashed tool + in-progress shape. */
+function restorePanReturn(): boolean {
+  if (!panReturn) return false;
+  const ret = panReturn;
+  panReturn = null;
+  setTool(ret.tool);
+  draft = ret.draft;
+  draftRedo = ret.draftRedo;
+  syncDraftButtons();
+  refreshPreview();
+  hint(`Back to ${ret.tool} · ${draft.length} point${draft.length === 1 ? '' : 's'} kept`);
+  return true;
+}
 
 // Modal elements live in index.html
 let calibModal: HTMLElement;
@@ -193,6 +218,11 @@ export function initTools(overlay: SVGSVGElement): void {
     if (e.key === 'Enter') applyCalibration();
   });
   document.getElementById('ocrReadBtn')?.addEventListener('click', () => void runOcrRead());
+  // "Fechar área": the main way to close a manual shape — one big tap,
+  // no double-click timing, no auto-close timer.
+  document.getElementById('closeShapeBtn')?.addEventListener('click', () => {
+    if (draft.length) finishDraft();
+  });
 
   calibPresetSel.addEventListener('change', () => {
     const ratio = parseFloat(calibPresetSel.value);
@@ -222,6 +252,29 @@ export function setPanMode(on: boolean): void {
 }
 
 export function setTool(tool: typeof state.tool): void {
+  // Pan toggles back: V (or the toolbar button) while already panning
+  // returns to the tool that was active before Pan, with its draft intact.
+  if (tool === 'pan' && state.tool === 'pan' && panReturn) {
+    restorePanReturn();
+    return;
+  }
+  if (tool === 'pan' && state.tool !== 'pan') {
+    // stashing the in-progress shape: Pan must not wipe the draft
+    panReturn = { tool: state.tool, draft: [...draft], draftRedo: [...draftRedo] };
+  } else if (tool !== 'pan') {
+    if (panReturn && tool === panReturn.tool) {
+      // returning to the same tool after a Pan detour: restore the draft
+      const ret = panReturn;
+      panReturn = null;
+      draft = ret.draft;
+      draftRedo = ret.draftRedo;
+    } else {
+      // a genuinely different tool: the old draft is dropped, as before
+      panReturn = null;
+      draft = [];
+      draftRedo = [];
+    }
+  }
   state.tool = tool;
   // switching tools exits Pan mode (the hand button is a separate mode)
   if (state.panMode) {
@@ -237,16 +290,16 @@ export function setTool(tool: typeof state.tool): void {
   ) {
     state.activePreset = null;
   }
-  draft = [];
-  draftRedo = [];
   calibFirst = null;
   pendingCalib = null;
   syncDraftButtons();
+  syncCloseButton();
   svg.classList.toggle('drawing', tool !== 'pan');
   svg.style.cursor =
-    tool === 'pan' ? 'grab' : tool === 'count' ? 'copy' : tool === 'scan' ? 'zoom-in' : 'crosshair';
+    tool === 'pan' ? 'grab' : tool === 'count' ? 'copy' : tool === 'scan' ? 'zoom-in' : tool === 'erase' ? 'pointer' : 'crosshair';
   renderPreview(null);
-  hint(HINTS[tool] ?? '');
+  if (tool === 'pan' && panReturn) hint('Panning · tap V again (or your tool) to go back — your shape is kept');
+  else hint(HINTS[tool] ?? '');
   emit();
 }
 
@@ -259,6 +312,95 @@ export function setTool(tool: typeof state.tool): void {
  */
 function syncDraftButtons(): void {
   setDraftUndoState(draft.length > 0, draftRedo.length > 0);
+  syncCloseButton();
+}
+
+/**
+ * The "Fechar área" button: the main way to close a manual shape
+ * (double-click stays as an extra, tapping the first point as a shortcut).
+ * Big, bottom-centre, thumb-reachable; visible only while a closable tool
+ * has a draft, disabled until the shape has enough points. No auto-close
+ * timer — pausing to think must never lose work.
+ */
+const CLOSABLE: Record<string, { min: number; label: string }> = {
+  length: { min: 2, label: '✓ Concluir linha' },
+  area: { min: 3, label: '✓ Fechar área' },
+  perimeter: { min: 3, label: '✓ Fechar área' },
+  volume: { min: 3, label: '✓ Fechar área' },
+  viewport: { min: 3, label: '✓ Fechar região' },
+};
+
+function syncCloseButton(): void {
+  const btn = document.getElementById('closeShapeBtn') as HTMLButtonElement | null;
+  if (!btn) return;
+  const spec = CLOSABLE[state.tool];
+  if (!spec || state.panMode) {
+    btn.classList.add('hidden');
+    return;
+  }
+  btn.classList.remove('hidden');
+  btn.textContent = draft.length >= spec.min ? spec.label : `${spec.label} (${draft.length}/${spec.min} pontos)`;
+  btn.disabled = draft.length < spec.min;
+}
+
+/** Erase one vertex of a finished markup; the polygon reconnects across
+ *  the gap (its points list just loses one entry — no hole, no break).
+ *  A shape left with too few points to exist is deleted whole, and a
+ *  one-point markup (count, note) is deleted by one tap on its dot. */
+const MIN_POINTS: Partial<Record<Markup['type'], number>> = { length: 2, area: 3, perimeter: 3, volume: 3, angle: 3 };
+
+function eraseMarkupPoint(m: Markup, idx: number): void {
+  const min = MIN_POINTS[m.type] ?? 1;
+  if (m.points.length <= min) {
+    pushHistory('Delete markup');
+    state.markups = state.markups.filter((x) => x.id !== m.id);
+    if (state.selectedId === m.id) state.selectedId = null;
+    syncDeleteMarkup(m.id);
+    hint(`${m.label || m.type} apagado`);
+  } else {
+    pushHistory('Erase point');
+    m.points.splice(idx, 1); // neighbours reconnect: the polygon closes the gap
+    syncUpsertMarkup(m);
+    hint(`Ponto apagado · a forma fechou ao redor (${m.points.length} pontos)`);
+  }
+  renderMarkups();
+  emit();
+}
+
+function eraseAt(e: PointerEvent): void {
+  const v = eventToView(e);
+  if (!v) return;
+  const tol = 16 / Math.max(state.zoom, 0.05); // ~16 screen px, in viewBox units
+  const near = (p: Pt): boolean => {
+    const pv = pdfToView(p);
+    return Math.hypot(pv.x - v.x, pv.y - v.y) <= tol;
+  };
+  // a point of the shape still being drawn goes first (one tap, like Undo)
+  for (let i = 0; i < draft.length; i++) {
+    if (near(draft[i])) {
+      draft.splice(i, 1);
+      draftRedo = [];
+      refreshPreview();
+      syncDraftButtons();
+      hint(draft.length ? `Ponto apagado · ${draft.length} restantes` : HINTS[state.tool] ?? '');
+      return;
+    }
+  }
+  // otherwise the nearest vertex of any finished markup on this page
+  let best: { m: Markup; idx: number; d: number } | null = null;
+  for (const m of state.markups) {
+    if (m.page !== state.pageNum) continue;
+    for (let idx = 0; idx < m.points.length; idx++) {
+      const pv = pdfToView(m.points[idx]);
+      const d = Math.hypot(pv.x - v.x, pv.y - v.y);
+      if (d <= tol && (!best || d < best.d)) best = { m, idx, d };
+    }
+  }
+  if (!best) {
+    hint('Nenhum ponto por aqui — toque na bolinha de uma forma para apagar');
+    return;
+  }
+  eraseMarkupPoint(best.m, best.idx);
 }
 
 export function undoDraftPoint(): boolean {
@@ -324,12 +466,28 @@ function onPointerDown(e: PointerEvent): void {
     case 'area':
     case 'perimeter':
     case 'volume':
-    case 'viewport':
+    case 'viewport': {
+      // tapping the first point closes the shape — the quick way for a
+      // finger already on the plan (the button is the main way)
+      if (state.tool !== 'length' && draft.length >= 3) {
+        const v0 = eventToView(e);
+        if (v0) {
+          const first = pdfToView(draft[0]);
+          if (Math.hypot(first.x - v0.x, first.y - v0.y) <= 18 / Math.max(state.zoom, 0.05)) {
+            finishDraft();
+            break;
+          }
+        }
+      }
       draft.push(p);
       draftRedo = []; // a new point invalidates any undone points
       refreshPreview();
       hint(`Ponto ${draft.length} · Undo tira o último ponto`);
       syncDraftButtons();
+      break;
+    }
+    case 'erase':
+      eraseAt(e);
       break;
     case 'angle':
       draft.push(p);
@@ -488,6 +646,7 @@ async function runFill(p: Pt): Promise<void> {
       label: state.activePreset?.type === 'area' ? state.activePreset.label : 'Filled area',
       points: result.points,
       createdAt: Date.now(),
+      ...nextAreaFill(), // each new fill gets the next colour + texture + opacity
     };
     pushHistory('Add fill');
     state.markups.push(m);
@@ -605,6 +764,8 @@ function pushDraftMarkup(type: 'length' | 'area' | 'perimeter' | 'volume' | 'ang
     label: state.activePreset?.type === type ? state.activePreset.label : defaultLabel(type),
     points: [...draft],
     createdAt: Date.now(),
+    // each new area gets the next colour + texture + opacity (render.ts)
+    ...(type === 'area' || type === 'volume' ? nextAreaFill() : {}),
     ...(depth !== undefined ? { depth } : {}),
     ...(getActiveLayer() !== DEFAULT_LAYER ? { layer: getActiveLayer() } : {}),
   });
@@ -1028,6 +1189,7 @@ function onKeyDown(e: KeyboardEvent): void {
     g: 'angle',
     t: 'note',
     d: 'fill',
+    e: 'erase',
     w: 'viewport',
     s: 'scan',
   };
@@ -1038,6 +1200,9 @@ function onKeyDown(e: KeyboardEvent): void {
       setPanMode(false);
       return;
     }
+    // Esc while panning goes back to the tool that was active before Pan,
+    // with its in-progress shape — it must not wipe the stashed draft
+    if (state.tool === 'pan' && restorePanReturn()) return;
     if (draft.length || calibFirst) {
       draft = [];
       draftRedo = [];

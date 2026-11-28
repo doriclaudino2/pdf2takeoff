@@ -227,8 +227,11 @@ function renderTotals(): void {
     row.dataset.key = key;
     row.setAttribute('aria-pressed', String(state.focusLabel === key));
     row.title = `Show only ${g.label} on the drawing`;
+    // the dot follows the area's own fill colour when it has one, so the
+    // list matches the colour + texture on the plan
+    const dotColor = g.items.find((m) => m.fillColor)?.fillColor ?? COLORS[g.type] ?? '#64748b';
     row.innerHTML =
-      `<span class="qrow-dot" style="background:${COLORS[g.type] ?? '#64748b'}"></span>` +
+      `<span class="qrow-dot" style="background:${dotColor}"></span>` +
       `<span class="qrow-name"><b>${escapeHtml(g.label)}</b>${sub}</span>` +
       `<span class="qrow-val">${escapeHtml(value)}${unit ? `<em>${escapeHtml(unit)}</em>` : ''}</span>` +
       (extras.length ? `<span class="qrow-extra">${extras.map((x) => `${escapeHtml(x.name)}: ${escapeHtml(x.text)}`).join(' · ')}</span>` : '');

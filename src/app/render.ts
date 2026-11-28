@@ -3,6 +3,7 @@
 // points, so markups look like printed PDF annotations at any zoom.
 
 import { state, type Markup, type Pt, calibrationFor, calibrationForMarkup, defaultLabel, ratioOn } from './state';
+import type { FillPattern } from '../engine/types';
 import { markupsLayer, previewLayer, pdfToView } from './viewer';
 import { formatMarkupValue } from '../engine/export';
 import { formatLength, formatArea } from '../engine/units';
@@ -22,6 +23,108 @@ export const COLORS: Record<string, string> = {
   note: '#d97706',
   calibrate: '#d97706',
 };
+
+/**
+ * Fill identity for a new area/volume: colour + texture + opacity cycle
+ * together (Trello card-cover style), so two areas are never told apart by
+ * colour alone. The index counts the area/volume markups already on the
+ * page, so each new area gets the next combination; colour and pattern
+ * cycle at different lengths (8 × 6), so the pairing only repeats after 24.
+ */
+export const AREA_FILL_COLORS = ['#7c3aed', '#0d9488', '#e11d48', '#0284c7', '#d97706', '#059669', '#db2777', '#4f46e5'];
+export const FILL_PATTERNS: FillPattern[] = ['solid', 'diagonal', 'dots', 'crosshatch', 'horizontal', 'vertical'];
+const FILL_OPACITIES = [0.16, 0.26, 0.12, 0.22];
+
+export function nextAreaFill(): { fillColor: string; fillPattern: FillPattern; fillOpacity: number } {
+  const n = state.markups.filter((m) => (m.type === 'area' || m.type === 'volume') && m.page === state.pageNum).length;
+  return {
+    fillColor: AREA_FILL_COLORS[n % AREA_FILL_COLORS.length],
+    fillPattern: FILL_PATTERNS[n % FILL_PATTERNS.length],
+    fillOpacity: FILL_OPACITIES[n % FILL_OPACITIES.length],
+  };
+}
+
+/**
+ * SVG hatch/dot patterns, built lazily per (pattern, colour) pair into the
+ * overlay's <defs>. Tiles are 12×12 in viewBox (paper-point) units, so the
+ * texture scales with the sheet like the fill itself. 'solid' needs no def.
+ */
+const patternIds = new Set<string>();
+
+function patternUrl(color: string, pattern: FillPattern): string | null {
+  if (pattern === 'solid') return null;
+  const svgRoot = markupsLayer.ownerSVGElement;
+  if (!svgRoot) return null;
+  const id = `ft-${pattern}-${color.replace('#', '')}`;
+  if (!patternIds.has(id)) {
+    let defs = svgRoot.querySelector('defs');
+    if (!defs) {
+      defs = document.createElementNS(NS, 'defs');
+      svgRoot.prepend(defs);
+    }
+    const p = document.createElementNS(NS, 'pattern');
+    p.setAttribute('id', id);
+    p.setAttribute('width', '12');
+    p.setAttribute('height', '12');
+    p.setAttribute('patternUnits', 'userSpaceOnUse');
+    const line = (x1: number, y1: number, x2: number, y2: number) => {
+      const l = document.createElementNS(NS, 'line');
+      l.setAttribute('x1', String(x1));
+      l.setAttribute('y1', String(y1));
+      l.setAttribute('x2', String(x2));
+      l.setAttribute('y2', String(y2));
+      l.setAttribute('stroke', color);
+      l.setAttribute('stroke-width', '1.6');
+      return l;
+    };
+    if (pattern === 'diagonal') p.appendChild(line(0, 12, 12, 0));
+    else if (pattern === 'crosshatch') {
+      p.appendChild(line(0, 12, 12, 0));
+      p.appendChild(line(0, 0, 12, 12));
+    } else if (pattern === 'horizontal') p.appendChild(line(0, 6, 12, 6));
+    else if (pattern === 'vertical') p.appendChild(line(6, 0, 6, 12));
+    else if (pattern === 'dots') {
+      const c = document.createElementNS(NS, 'circle');
+      c.setAttribute('cx', '6');
+      c.setAttribute('cy', '6');
+      c.setAttribute('r', '1.8');
+      c.setAttribute('fill', color);
+      p.appendChild(c);
+    }
+    defs.appendChild(p);
+    patternIds.add(id);
+  }
+  return `url(#${id})`;
+}
+
+/** A polygon filled with a markup's colour + texture + opacity. */
+function fillPolygon(pts: { x: number; y: number }[], color: string, pattern: FillPattern, opacity: number, extra: Record<string, string | number> = {}): SVGGElement {
+  const g = el('g', {});
+  g.appendChild(
+    el('polygon', {
+      points: pts.map((p) => `${p.x},${p.y}`).join(' '),
+      fill: color,
+      'fill-opacity': opacity,
+      stroke: color,
+      'stroke-width': 1.6,
+      'stroke-linejoin': 'round',
+      ...extra,
+    }),
+  );
+  const url = patternUrl(color, pattern);
+  if (url) {
+    g.appendChild(
+      el('polygon', {
+        points: pts.map((p) => `${p.x},${p.y}`).join(' '),
+        fill: url,
+        'fill-opacity': 0.9,
+        stroke: 'none',
+        'pointer-events': 'none',
+      }),
+    );
+  }
+  return g;
+}
 
 function el<K extends keyof SVGElementTagNameMap>(
   name: K,
@@ -169,18 +272,18 @@ function renderMarkup(m: Markup): SVGGElement {
     const onScreen = pts.reduce((s, p, i) => (i ? s + Math.hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y) : 0), 0);
     if (selected || onScreen >= text.length * 3.5) addLabel(g, text, { x: (mid.x + end.x) / 2, y: (mid.y + end.y) / 2 });
   } else if (m.type === 'area' || m.type === 'volume') {
+    // colour + texture + opacity per area (nextAreaFill): old markups
+    // without those fields fall back to the type colour, solid.
+    const fillColor = m.fillColor ?? color;
+    const fillPattern = m.fillPattern ?? 'solid';
+    const baseOpacity = m.fillOpacity ?? 0.13;
     g.appendChild(
-      el('polygon', {
-        points: pts.map((p) => `${p.x},${p.y}`).join(' '),
-        fill: color,
-        'fill-opacity': selected ? 0.22 : 0.13,
-        stroke: color,
+      fillPolygon(pts, fillColor, fillPattern, selected ? Math.min(0.45, baseOpacity + 0.1) : baseOpacity, {
         'stroke-width': selected ? 2.4 : 1.6,
-        'stroke-linejoin': 'round',
         ...(m.type === 'volume' ? { 'stroke-dasharray': '6 2' } : {}),
       }),
     );
-    addVertices(g, pts, color, selected);
+    addVertices(g, pts, fillColor, selected);
     addLabel(g, labelText(m), centroid(pts));
   } else if (m.type === 'perimeter') {
     g.appendChild(
@@ -270,16 +373,22 @@ export function renderPreview(spec: PreviewSpec | null): void {
   const chain = cur ? [...pts, cur] : pts;
 
   if (spec.kind === 'area' || spec.kind === 'volume' || spec.kind === 'perimeter') {
-    g.appendChild(
-      el('polygon', {
-        points: chain.map((p) => `${p.x},${p.y}`).join(' '),
-        fill: spec.kind === 'perimeter' ? 'none' : color,
-        'fill-opacity': 0.1,
-        stroke: color,
-        'stroke-width': 1.4,
-        'stroke-dasharray': '4 2',
-      }),
-    );
+    if (spec.kind === 'perimeter') {
+      g.appendChild(
+        el('polygon', {
+          points: chain.map((p) => `${p.x},${p.y}`).join(' '),
+          fill: 'none',
+          stroke: color,
+          'stroke-width': 1.4,
+          'stroke-dasharray': '4 2',
+        }),
+      );
+    } else {
+      // preview shows the colour + texture this area will be created with
+      const next = nextAreaFill();
+      const pg = fillPolygon(chain, next.fillColor, next.fillPattern, 0.1, { 'stroke-width': 1.4, 'stroke-dasharray': '4 2' });
+      g.appendChild(pg);
+    }
   } else {
     g.appendChild(
       el('polyline', {

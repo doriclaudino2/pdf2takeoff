@@ -5,6 +5,10 @@ export type Pt = { x: number; y: number };
 
 export type MarkupType = 'length' | 'area' | 'count' | 'perimeter' | 'volume' | 'angle' | 'note';
 
+/** Fill texture for an area/volume markup (Trello-style: colour + pattern
+ *  + opacity together tell areas apart, not colour alone). */
+export type FillPattern = 'solid' | 'diagonal' | 'crosshatch' | 'dots' | 'horizontal' | 'vertical';
+
 export type ItemKind = 'Door' | 'Window' | 'Space';
 export type DoorType = 'swing' | 'double_swing' | 'sliding' | 'pocket' | 'bifold' | 'garage' | 'french_glazed' | 'other';
 export type GlazingType = 'unit' | 'sliding_glass_door' | 'french_door' | 'glazed_opening' | 'other';
@@ -45,6 +49,12 @@ export interface Markup {
   status?: 'check' | 'confirmed';
   /** Layer name; absent = the default layer. */
   layer?: string;
+  /** Area/volume only: the fill's own colour, texture and opacity, assigned
+   *  when the area is created so each new area looks different (see
+   *  nextAreaFill in render.ts). Absent = the type's default colour, solid. */
+  fillColor?: string;
+  fillPattern?: FillPattern;
+  fillOpacity?: number;
   /** Count markups only: set when this markup is a proposed or confirmed door, Window or space (see inventory.ts). */
   item?: ItemAttrs;
 }

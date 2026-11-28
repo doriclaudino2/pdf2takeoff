@@ -99,13 +99,16 @@ async function openBytes(bytes: Uint8Array, name: string, notes: string[] = []):
     resetHistory();
     await renderPage();
     renderMarkups();
-    setTool(restored ? 'pan' : 'calibrate');
+    // Pan first, always: the scale is only needed for measurements, never
+    // for panning/viewing — opening straight into Calibrate made Pan feel
+    // unavailable until a scale was set. Set the scale (C) when measuring.
+    setTool('pan');
     $('toolHint').textContent = [
       restored
         ? restoreKind === 'pdf'
-          ? `Restored ${restored} markups from this PDF; calibrate the scale to see values`
+          ? `Restored ${restored} markups from this PDF; press C to set the scale for values`
           : `Restored your last session: ${restored} measurements, scale included`
-        : 'Calibrate the scale to start measuring (press C)',
+        : 'Pan to look around · press C to set the scale when you need measurements',
       ...notes,
     ].join(' ');
   } catch (err) {

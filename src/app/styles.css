@@ -927,6 +927,37 @@ select.btn {
   cursor: default;
 }
 
+/* "Fechar área": the main way to close a manual shape. Bottom-centre,
+ * thumb-reachable, thumb-sized (min 52px tall) — it sits above the bottom
+ * pills so it never covers the zoom pill (left) or undo/redo (right). */
+#closeShapeBtn {
+  position: absolute;
+  left: 50%;
+  bottom: 84px;
+  transform: translateX(-50%);
+  z-index: 27;
+  min-height: 52px;
+  padding: 12px 26px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--text);
+  color: var(--raised);
+  font: 700 17px/1.2 var(--font);
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+#closeShapeBtn:active {
+  transform: translateX(-50%) scale(0.97);
+}
+
+#closeShapeBtn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
 #cursorPos {
   padding: 0 8px 0 6px;
   color: var(--faint);
