@@ -793,6 +793,12 @@ select.btn {
   background: var(--raised);
   box-shadow: var(--shadow);
   font-variant-numeric: tabular-nums;
+  /* a drag on the rail must never become a page scroll: the whole pill —
+   * not just the 4px track — owns the touch, and the browser is told so */
+  touch-action: none;
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .zoom-rail button {
@@ -873,11 +879,14 @@ select.btn {
   }
 }
 
-/* undo/redo: a floating pill, bottom left above the zoom pill */
+/* undo/redo: a floating pill, bottom RIGHT — the zoom rail owns the left
+ * edge top-to-bottom and the zoom pill owns the bottom left, so the old
+ * bottom-left spot stacked the history pill on top of the slider on short
+ * phone screens. Bottom-right can never overlap either of them. */
 .history-pill {
   position: absolute;
-  left: 16px;
-  bottom: 64px;
+  right: 16px;
+  bottom: 16px;
   z-index: 26;
   display: flex;
   align-items: center;
@@ -1024,12 +1033,14 @@ select.btn {
    The strip is a known ~90px tall (68px thumbs + padding + border), so these
    lifts clear it with room — the old values overlapped once real (tall)
    thumbnails rendered. */
-#workspace:has(#pageStrip:not(.hidden)) :is(.zoom-pill, .scan-card) {
+#workspace:has(#pageStrip:not(.hidden)) :is(.zoom-pill, .scan-card, .history-pill) {
   bottom: 116px;
 }
 
-#workspace:has(#pageStrip:not(.hidden)) .history-pill {
-  bottom: 172px;
+/* during scan review the scan card has its own Undo — the global pill would
+ * sit on top of it at the bottom right, so it stands down until review closes */
+#workspace:has(#scanCard:not(.hidden)) .history-pill {
+  display: none;
 }
 
 /* ---------- landing hero ---------- */

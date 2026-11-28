@@ -36,6 +36,10 @@ export interface AppState {
   fit: 'width' | null;
   displayUnit: DisplayUnit;
   tool: ToolId;
+  /** Dedicated Pan mode (hand tool): drag anywhere pans the sheet and
+   *  ignores markups. Off = the Select/pan tool, where dragging a coloured
+   *  area moves that markup instead. */
+  panMode: boolean;
   calibrations: Map<number, Calibration>;
   /** Pages that came from an image, with the scan resolution it stated (0 = paper size unknown). */
   imagePages: Map<number, number>;
@@ -69,6 +73,7 @@ export const state: AppState = {
   fit: 'width',
   displayUnit: 'm',
   tool: 'pan',
+  panMode: false,
   calibrations: new Map(),
   imagePages: new Map(),
   scaleChecks: new Map(),

@@ -4,7 +4,7 @@
 
 import { state, subscribe, emit } from './state';
 import { initViewer, loadPdf, renderPage, fitWidth, setZoom, hasDoc, eventToView, viewToPdf, MIN_ZOOM, MAX_ZOOM } from './viewer';
-import { initTools, setTool, setStatusHint, undoDraftPoint, redoDraftPoint } from './tools';
+import { initTools, setTool, setPanMode, setStatusHint, undoDraftPoint, redoDraftPoint } from './tools';
 import { initTable, renderTable } from './table';
 import { renderMarkups } from './render';
 import { saveAnnotatedPdf, importMarkups } from './pdfio';
@@ -232,6 +232,10 @@ document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) => {
   btn.addEventListener('click', () => setTool(btn.dataset.tool as typeof state.tool));
 });
 
+// Pan mode (hand tool): a separate toggle, not a measuring tool — dragging
+// anywhere pans the sheet and ignores markups; picking any tool exits it.
+$('panModeBtn').addEventListener('click', () => setPanMode(!state.panMode));
+
 const unitSel = $('unitSelect') as HTMLSelectElement;
 unitSel.replaceChildren(...DISPLAY_UNITS.map((u) => new Option(unitLabel(u), u)));
 unitSel.value = state.displayUnit;
@@ -287,25 +291,36 @@ $('zoomRailPlus').addEventListener('click', () => setZoom(state.zoom * 1.25));
 $('zoomRailMinus').addEventListener('click', () => setZoom(state.zoom / 1.25));
 $('zoomRailFit').addEventListener('click', fitZoom);
 {
+  // Drag the WHOLE rail, not just the 4px track: a finger lands on the pill
+  // padding/buttons far more often than on the thin track, and those touches
+  // used to fall through to the page and scroll it instead of zooming.
+  // touch-action: none (CSS) + preventDefault + pointer capture keep the
+  // gesture on the slider so the page never slides while zooming.
+  const rail = $('zoomRail') as HTMLElement;
   const track = $('zoomTrack') as HTMLElement;
   let railDragging = false;
   const zoomFromEvent = (e: PointerEvent): void => {
     const r = track.getBoundingClientRect();
     zoomToFraction(1 - (e.clientY - r.top) / r.height); // top of the rail = max zoom
   };
-  track.addEventListener('pointerdown', (e) => {
+  rail.addEventListener('pointerdown', (e) => {
+    // taps on the + / − / Fit buttons are theirs, not a slider drag
+    if (e.target instanceof Element && e.target.closest('button')) return;
+    e.preventDefault();
     railDragging = true;
-    track.setPointerCapture(e.pointerId);
+    rail.setPointerCapture(e.pointerId);
     zoomFromEvent(e);
   });
-  track.addEventListener('pointermove', (e) => {
-    if (railDragging) zoomFromEvent(e);
+  rail.addEventListener('pointermove', (e) => {
+    if (!railDragging) return;
+    e.preventDefault();
+    zoomFromEvent(e);
   });
   const endRailDrag = (): void => {
     railDragging = false;
   };
-  track.addEventListener('pointerup', endRailDrag);
-  track.addEventListener('pointercancel', endRailDrag);
+  rail.addEventListener('pointerup', endRailDrag);
+  rail.addEventListener('pointercancel', endRailDrag);
   track.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowUp' || e.key === '+') setZoom(state.zoom * 1.25);
     else if (e.key === 'ArrowDown' || e.key === '-') setZoom(state.zoom / 1.25);
@@ -416,6 +431,11 @@ subscribe(() => {
     btn.classList.toggle('active', btn.dataset.tool === state.tool);
     btn.disabled = (btn.dataset.tool !== 'pan' && !hasDoc()) || compareState.active;
   });
+  // Pan-mode button: same availability as the other tools, and never left
+  // active when its mode was exited elsewhere (Escape, tool switch)
+  const panModeBtn = $('panModeBtn') as HTMLButtonElement;
+  panModeBtn.disabled = !hasDoc() || compareState.active;
+  panModeBtn.classList.toggle('active', state.panMode);
 
   // live session UI
   $('sessionBtn').classList.toggle('active', sessionActive());

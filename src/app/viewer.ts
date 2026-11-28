@@ -242,12 +242,26 @@ function fitWidthZoom(): number {
 export function fitWidth(): void {
   if (!viewport1) return;
   state.zoom = fitWidthZoom();
+  // centre the sheet in the viewport: without this the resize leaves the
+  // view thrown to a corner and the user has to pan after every zoom
+  previewResize();
+  scrollEl.scrollLeft = Math.max(0, (pageEl.offsetWidth - scrollEl.clientWidth) / 2);
+  scrollEl.scrollTop = Math.max(0, (pageEl.offsetHeight - scrollEl.clientHeight) / 2);
   emit();
 }
 
+/** Zoom keeping the CENTRE of the visible viewport fixed (slider, +/−,
+ *  keyboard, Fit). The old version only changed state.zoom, so after the
+ *  page resized the scroll stayed put and the view jumped to a corner. */
 export function setZoom(z: number): void {
-  state.zoom = clampZoom(z);
-  emit();
+  const z2 = clampZoom(z);
+  if (!viewport1) {
+    state.zoom = z2;
+    emit();
+    return;
+  }
+  const cr = scrollEl.getBoundingClientRect();
+  zoomAt(cr.left + cr.width / 2, cr.top + cr.height / 2, z2 / state.zoom);
 }
 
 export function zoomAt(clientX: number, clientY: number, factor: number): void {
@@ -375,10 +389,12 @@ function bindPan(): void {
 
   svg.addEventListener('pointerdown', (e) => {
     if (!doc) return;
-    const wantPan = e.button === 1 || spaceDown || state.tool === 'pan';
+    const wantPan = e.button === 1 || spaceDown || state.tool === 'pan' || state.panMode;
     if (!wantPan) return;
-    // clicking a markup selects/drags it — don't also pan the canvas
-    if (state.tool === 'pan' && e.target instanceof Element && e.target.closest('[data-id]')) return;
+    // Pan mode (hand tool) pans from ANYWHERE, even on a coloured area —
+    // the markup-drag path in tools.ts also stands down in that mode.
+    // Without Pan mode, clicking a markup selects/drags it instead.
+    if (!state.panMode && state.tool === 'pan' && e.target instanceof Element && e.target.closest('[data-id]')) return;
     e.preventDefault();
     svg.setPointerCapture(e.pointerId);
     let lastX = e.clientX;

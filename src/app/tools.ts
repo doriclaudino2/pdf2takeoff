@@ -211,8 +211,23 @@ export function initTools(overlay: SVGSVGElement): void {
   });
 }
 
+/** Dedicated Pan mode (hand tool): dragging anywhere pans the sheet and
+ *  ignores markups. Picking any other tool exits it. */
+export function setPanMode(on: boolean): void {
+  state.panMode = on;
+  document.getElementById('panModeBtn')?.classList.toggle('active', on);
+  svg.style.cursor = on ? 'grab' : state.tool === 'pan' ? 'grab' : state.tool === 'count' ? 'copy' : state.tool === 'scan' ? 'zoom-in' : 'crosshair';
+  hint(on ? 'Pan mode: drag anywhere to move the sheet — markups are ignored · H to exit' : HINTS[state.tool] ?? '');
+  emit();
+}
+
 export function setTool(tool: typeof state.tool): void {
   state.tool = tool;
+  // switching tools exits Pan mode (the hand button is a separate mode)
+  if (state.panMode) {
+    state.panMode = false;
+    document.getElementById('panModeBtn')?.classList.remove('active');
+  }
   // manual tool switching drops an active preset unless the type still matches;
   // a count preset survives the scan tool so scan hits come out pre-labelled
   if (
@@ -272,6 +287,8 @@ function eventToPdf(e: PointerEvent | MouseEvent): Pt | null {
 
 function onPointerDown(e: PointerEvent): void {
   if (e.button !== 0) return;
+  // Pan mode: the viewer pans from anywhere — never select or drag a markup
+  if (state.panMode) return;
   if (e.target instanceof Element && e.target.closest('[data-id]') && state.tool === 'pan') {
     const g = e.target.closest('[data-id]')!;
     const id = g.getAttribute('data-id')!;
@@ -408,7 +425,7 @@ function beginDrag(m: import('./state').Markup, vtxIdx: number | null, e: Pointe
 }
 
 function onPointerMove(e: PointerEvent): void {
-  if (state.tool === 'pan') return;
+  if (state.tool === 'pan' || state.panMode) return;
   cursor = eventToPdf(e);
   refreshPreview();
 }
@@ -1017,6 +1034,10 @@ function onKeyDown(e: KeyboardEvent): void {
   const k = e.key.toLowerCase();
 
   if (k === 'escape') {
+    if (state.panMode) {
+      setPanMode(false);
+      return;
+    }
     if (draft.length || calibFirst) {
       draft = [];
       draftRedo = [];
@@ -1063,6 +1084,11 @@ function onKeyDown(e: KeyboardEvent): void {
   if ((e.metaKey || e.ctrlKey) && (k === 'y' || (k === 'z' && e.shiftKey))) {
     e.preventDefault();
     if (!redoDraftPoint()) redoHistory();
+    return;
+  }
+  // H toggles the dedicated Pan mode (hand tool); it is a mode, not a tool
+  if (k === 'h' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    if (!compareState.active) setPanMode(!state.panMode);
     return;
   }
   if (toolKeys[k] && !e.metaKey && !e.ctrlKey && !e.altKey) {
