@@ -159,20 +159,23 @@ function labelText(m: Markup, full = false): string {
  */
 export function fillSwatchStyle(m: Markup): string {
   const color = m.fillColor ?? COLORS[m.type] ?? '#64748b';
-  const opacity = m.fillOpacity ?? 0.16;
   const pat = m.fillPattern ?? 'solid';
-  const hatch = (angle: string, step = 4) => `repeating-linear-gradient(${angle}, ${color} 0 1px, transparent 1px ${step}px)`;
+  // A legend swatch must read at a glance: FULL-strength colour + hatch.
+  // It used to echo the plan fill's translucency (opacity 0.12–0.18), which
+  // is a near-invisible pale wash at 14 px next to the bold purple tag —
+  // the table looked like it had no colour or texture at all. The plan
+  // fill itself stays translucent; only the swatch is opaque. The hatch
+  // is white on the colour, so the texture reads instead of vanishing
+  // into the same-colour background.
+  const hatch = (angle: string, step = 4) => `repeating-linear-gradient(${angle}, rgb(255 255 255 / 0.9) 0 1.5px, transparent 1.5px ${step}px)`;
   const bg =
     pat === 'diagonal' ? hatch('45deg')
     : pat === 'crosshatch' ? `${hatch('45deg')}, ${hatch('-45deg')}`
     : pat === 'horizontal' ? hatch('0deg')
     : pat === 'vertical' ? hatch('90deg')
-    : pat === 'dots' ? `radial-gradient(circle at 3px 3px, ${color} 1.2px, transparent 1.3px)`
+    : pat === 'dots' ? `radial-gradient(circle at 3px 3px, rgb(255 255 255 / 0.9) 1.6px, transparent 1.7px)`
     : 'none';
-  const hex = /^#([0-9a-f]{6})$/i.exec(color);
-  const rgb = hex ? [0, 2, 4].map((i) => parseInt(hex[1].slice(i, i + 2), 16)).join(', ') : '100, 116, 139';
-  const base = `background-color: rgba(${rgb}, ${opacity})`;
-  return bg === 'none' ? `${base}; background-image: none` : `${base}; background-image: ${bg}; background-size: ${pat === 'dots' ? '7px 7px' : 'auto'}`;
+  return bg === 'none' ? `background-color: ${color}; background-image: none` : `background-color: ${color}; background-image: ${bg}; background-size: ${pat === 'dots' ? '7px 7px' : 'auto'}`;
 }
 
 /**

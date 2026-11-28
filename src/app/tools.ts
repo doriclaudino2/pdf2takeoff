@@ -798,14 +798,20 @@ async function runFill(p: Pt): Promise<void> {
       const bridges = vec ? doorBridgesFor(vec, clickCal?.metersPerPt) : [];
       const textBoxes = textBoxesFor(raster, items);
       const eraseBoxes = tagBoxesFor(raster, vec, items);
-      return dynamicFill(raster, p, undefined, { labels, bridges, textBoxes, eraseBoxes, ...(clickCal ? { metersPerPt: clickCal.metersPerPt } : {}) });
+      return {
+        raster,
+        result: dynamicFill(raster, p, undefined, { labels, bridges, textBoxes, eraseBoxes, ...(clickCal ? { metersPerPt: clickCal.metersPerPt } : {}) }),
+      };
     };
-    let result = await fillOn(!!fillLayers);
+    let { result, raster: fillRasterUsed } = await fillOn(!!fillLayers);
     // leaving those layers out can lose a door swing or jamb they carried:
     // when the fill then takes in two named rooms (or fails), fill on every layer
     if (fillLayers && ('error' in result || fillMergesRooms(result.points, roomLabelPoints(items, NOT_A_ROOM_NAME)))) {
       const full = await fillOn(false);
-      if (!('error' in full) || 'error' in result) result = full;
+      if (!('error' in full.result) || 'error' in result) {
+        result = full.result;
+        fillRasterUsed = full.raster;
+      }
     }
     if ('error' in result) {
       hint(result.error);
@@ -832,7 +838,7 @@ async function runFill(p: Pt): Promise<void> {
     // say why the fill stopped where it did, so the polygon can be trusted or overridden
     const why: string[] = [];
     if (result.gapPx) {
-      const gapPt = result.gapPx / 3; // rendered at 3 px/pt
+      const gapPt = result.gapPx / (fillRasterUsed.scale ?? 3); // rendered at fillRasterUsed.scale px/pt, not always 3
       why.push(`closed a ${cal ? `${(gapPt * cal.metersPerPt).toFixed(2)} m` : `${gapPt.toFixed(0)} pt`} gap`);
     }
     if (result.bridged) why.push('vector doorway bridged');
@@ -1325,7 +1331,7 @@ async function warnIfSheetDisagrees(page: number, metersPerPt: number): Promise<
   if (vp.width * vp.height > DOOR_CHECK_MAX_PX) return;
   const raster = await renderRaster(page, 3).catch(() => null);
   if (!raster) return;
-  const doors = doorWidthCheck(metersPerPt, sheetDoorWidthPx(raster), 3);
+  const doors = doorWidthCheck(metersPerPt, sheetDoorWidthPx(raster), raster.scale ?? 3);
   if (!doors) return;
   if (doors.status === 'plausible') {
     record({ status: 'doors-ok' });

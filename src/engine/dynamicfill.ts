@@ -154,7 +154,7 @@ export interface FillHints {
    */
   textBoxes?: { x0: number; y0: number; x1: number; y1: number }[];
   /**
-   * Boxes (raster px) of small vector tag outlines — door/window tags
+   * Boxes (raster px) of small vector tag outlines — door and glazing tags
    * (A1, F1, M1 diamonds), room-number hexagons (B02, B07) and similar
    * symbols the host read off the vector layer. ALL ink inside is erased
    * before filling, so a tag outline never bounds the fill or notches its

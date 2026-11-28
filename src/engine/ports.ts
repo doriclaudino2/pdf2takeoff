@@ -21,6 +21,11 @@ export const RASTER_SCALE = 3;
 export interface RasterPage {
   width: number; // px
   height: number; // px
+  /** Raster px per PDF point the page was actually rendered at. Hosts may
+   *  render below the requested scale on very large sheets (see
+   *  safeRasterScale in app/raster.ts); toRaster already encodes it, so
+   *  callers that convert px back to points must read this, never assume 3. */
+  scale?: number;
   /** RGBA, row-major, 4 bytes/px, top-left origin. */
   data: Uint8ClampedArray | Uint8Array;
   /** Raster px → PDF user space (origin bottom-left). */

@@ -582,13 +582,22 @@ select.btn {
   color: var(--text);
 }
 
+/* A selected tool must read as ON at a glance on a phone in daylight:
+ * solid blue, white icon. The old 9%-opacity teal wash was invisible, so
+ * Pan (and every other tool) looked unselected even while it was active. */
 .tool.active {
-  background: var(--action-soft);
-  color: var(--action);
+  background: #2563eb;
+  color: #ffffff;
+  box-shadow: 0 0 0 2px rgb(37 99 235 / 0.35);
 }
 
-/* Pan mode must read as ON at a glance: solid blue, white hand — the
- * 9%-opacity teal wash above was invisible on a phone in daylight. */
+.tool.active:hover:not(:disabled) {
+  background: #1d4ed8;
+  color: #ffffff;
+}
+
+/* Pan mode keeps its own rule (same values, higher specificity) so the
+ * hand button can never be washed out by a later .tool rule. */
 #panModeBtn.active {
   background: #2563eb;
   color: #ffffff;
@@ -1290,8 +1299,8 @@ select.btn {
 /* an area's own colour + texture, as on the plan */
 .fill-swatch {
   display: inline-block;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   border-radius: 3px;
   border: 1px solid rgb(0 0 0 / 0.2);
   vertical-align: -2px;

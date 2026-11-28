@@ -62,7 +62,7 @@ export interface Markup {
    * person moved it there by hand. Absent = derived from where the item
    * sits on the plan (inside a room polygon, else the nearest room).
    * Rule: an item belongs to the room whose wall it sits in — a door to
-   * the room it opens into (swing side), a window to the room inside its
+   * the room it opens into (swing side), a glazed opening to the room inside its
    * exterior wall. `roomUncertain` marks the guess the app made when the
    * swing side could not be determined: "confirm room".
    */
