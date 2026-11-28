@@ -40,6 +40,8 @@ export interface AppState {
    *  ignores markups. Off = the Select/pan tool, where dragging a coloured
    *  area moves that markup instead. */
   panMode: boolean;
+  /** Area/measurement labels on the plan (value pills). Off = plan stays clean. */
+  labelsVisible: boolean;
   calibrations: Map<number, Calibration>;
   /** Pages that came from an image, with the scan resolution it stated (0 = paper size unknown). */
   imagePages: Map<number, number>;
@@ -78,6 +80,7 @@ export const state: AppState = {
   imagePages: new Map(),
   scaleChecks: new Map(),
   focusLabel: null,
+  labelsVisible: true,
   markups: [],
   selectedId: null,
   lastAction: null,

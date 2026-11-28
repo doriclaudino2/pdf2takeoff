@@ -357,6 +357,11 @@ $('scaleBadge').addEventListener('click', () => {
 
 // --- overlay compare ---
 
+$('labelsBtn').addEventListener('click', () => {
+  state.labelsVisible = !state.labelsVisible;
+  emit();
+});
+
 $('sessionBtn').addEventListener('click', () => {
   if (sessionActive()) stopSession();
   else startSession();
@@ -443,6 +448,7 @@ subscribe(() => {
   // live session UI
   $('sessionBtn').classList.toggle('active', sessionActive());
   $('sessionBtn').textContent = sessionActive() ? 'Live ✓' : 'Live';
+  $('labelsBtn').textContent = state.labelsVisible ? 'Labels ✓' : 'Labels';
   const peersEl = $('sessionPeers');
   const live = getPeers();
   peersEl.classList.toggle('hidden', !sessionActive() || live.length === 0);

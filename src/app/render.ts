@@ -33,7 +33,7 @@ export const COLORS: Record<string, string> = {
  */
 export const AREA_FILL_COLORS = ['#7c3aed', '#0d9488', '#e11d48', '#0284c7', '#d97706', '#059669', '#db2777', '#4f46e5'];
 export const FILL_PATTERNS: FillPattern[] = ['solid', 'diagonal', 'dots', 'crosshatch', 'horizontal', 'vertical'];
-const FILL_OPACITIES = [0.16, 0.26, 0.12, 0.22];
+const FILL_OPACITIES = [0.12, 0.18, 0.09, 0.14];
 
 export function nextAreaFill(): { fillColor: string; fillPattern: FillPattern; fillOpacity: number } {
   const n = state.markups.filter((m) => (m.type === 'area' || m.type === 'volume') && m.page === state.pageNum).length;
@@ -64,8 +64,8 @@ function patternUrl(color: string, pattern: FillPattern): string | null {
     }
     const p = document.createElementNS(NS, 'pattern');
     p.setAttribute('id', id);
-    p.setAttribute('width', '12');
-    p.setAttribute('height', '12');
+    p.setAttribute('width', '16');
+    p.setAttribute('height', '16');
     p.setAttribute('patternUnits', 'userSpaceOnUse');
     const line = (x1: number, y1: number, x2: number, y2: number) => {
       const l = document.createElementNS(NS, 'line');
@@ -74,20 +74,20 @@ function patternUrl(color: string, pattern: FillPattern): string | null {
       l.setAttribute('x2', String(x2));
       l.setAttribute('y2', String(y2));
       l.setAttribute('stroke', color);
-      l.setAttribute('stroke-width', '1.6');
+      l.setAttribute('stroke-width', '1');
       return l;
     };
-    if (pattern === 'diagonal') p.appendChild(line(0, 12, 12, 0));
+    if (pattern === 'diagonal') p.appendChild(line(0, 16, 16, 0));
     else if (pattern === 'crosshatch') {
-      p.appendChild(line(0, 12, 12, 0));
-      p.appendChild(line(0, 0, 12, 12));
-    } else if (pattern === 'horizontal') p.appendChild(line(0, 6, 12, 6));
-    else if (pattern === 'vertical') p.appendChild(line(6, 0, 6, 12));
+      p.appendChild(line(0, 16, 16, 0));
+      p.appendChild(line(0, 0, 16, 16));
+    } else if (pattern === 'horizontal') p.appendChild(line(0, 8, 16, 8));
+    else if (pattern === 'vertical') p.appendChild(line(8, 0, 8, 16));
     else if (pattern === 'dots') {
       const c = document.createElementNS(NS, 'circle');
-      c.setAttribute('cx', '6');
-      c.setAttribute('cy', '6');
-      c.setAttribute('r', '1.8');
+      c.setAttribute('cx', '8');
+      c.setAttribute('cy', '8');
+      c.setAttribute('r', '1.4');
       c.setAttribute('fill', color);
       p.appendChild(c);
     }
@@ -117,7 +117,7 @@ function fillPolygon(pts: { x: number; y: number }[], color: string, pattern: Fi
       el('polygon', {
         points: pts.map((p) => `${p.x},${p.y}`).join(' '),
         fill: url,
-        'fill-opacity': 0.9,
+        'fill-opacity': 0.45,
         stroke: 'none',
         'pointer-events': 'none',
       }),
@@ -135,27 +135,80 @@ function el<K extends keyof SVGElementTagNameMap>(
   return node;
 }
 
-function labelText(m: Markup): string {
-  const value = formatMarkupValue(m, calibrationForMarkup(m), state.displayUnit) || '-';
-  return m.label === defaultLabel(m.type) ? value : `${m.label}: ${value}`;
+/** Value only ("57.8 m²") — the plan already names the room, so the "Filled
+ *  area:" / "Area:" prefix only covers it up. 'Filled area' (what Magic Fill
+ *  stores) counts as a default label, like defaultLabel(). */
+function shortLabel(m: Markup): string {
+  return formatMarkupValue(m, calibrationForMarkup(m), state.displayUnit) || '-';
 }
 
-function addLabel(g: SVGGElement, text: string, at: Pt): void {
+function labelText(m: Markup, full = false): string {
+  const value = shortLabel(m);
+  const isDefault = m.label === defaultLabel(m.type) || m.label === 'Filled area';
+  return !full || isDefault ? value : `${m.label}: ${value}`;
+}
+
+/**
+ * Small pill label: translucent white background, 7px text, never clipped
+ * off the sheet edge. `at` is the anchor (centroid); the pill is clamped
+ * inside the SVG viewBox, and inside `bounds` (the markup's own bbox) when
+ * given, so it never sits on a room name outside its own area.
+ */
+function addLabel(g: SVGGElement, text: string, at: Pt, bounds?: { minX: number; maxX: number; minY: number; maxY: number }): void {
+  const svg = markupsLayer.ownerSVGElement;
+  const vb = svg?.viewBox.baseVal;
+  const vbW = vb?.width ?? 0;
+  const vbH = vb?.height ?? 0;
   const t = el('text', {
     x: at.x,
-    y: at.y - 8,
+    y: at.y,
     'text-anchor': 'middle',
-    'font-size': 8,
-    'paint-order': 'stroke',
-    stroke: '#ffffff',
-    'stroke-width': 2.6,
-    'stroke-linejoin': 'round',
+    'dominant-baseline': 'central',
+    'font-size': 7,
     fill: '#111827',
     'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace',
     'font-weight': '600',
+    'pointer-events': 'none',
   });
   t.textContent = text;
   g.appendChild(t);
+  const halfW = t.getComputedTextLength() / 2 + 5;
+  const halfH = 8;
+  // clamp the pill centre so the whole pill stays on the sheet
+  let cx = vbW ? Math.min(Math.max(at.x, halfW + 2), vbW - halfW - 2) : at.x;
+  let cy = vbH ? Math.min(Math.max(at.y, halfH + 2), vbH - halfH - 2) : at.y;
+  if (bounds) {
+    cx = Math.min(Math.max(cx, bounds.minX + halfW), bounds.maxX - halfW);
+    cy = Math.min(Math.max(cy, bounds.minY + halfH), bounds.maxY - halfH);
+    // bounds narrower than the pill: fall back to the viewport clamp only
+    if (bounds.maxX - bounds.minX < halfW * 2) cx = at.x;
+    if (vbW) cx = Math.min(Math.max(cx, halfW + 2), vbW - halfW - 2);
+    if (vbH) cy = Math.min(Math.max(cy, halfH + 2), vbH - halfH - 2);
+  }
+  t.setAttribute('x', String(cx));
+  t.setAttribute('y', String(cy));
+  const rect = el('rect', {
+    x: cx - halfW,
+    y: cy - halfH,
+    width: halfW * 2,
+    height: halfH * 2,
+    rx: 4,
+    fill: '#ffffff',
+    'fill-opacity': 0.82,
+    stroke: '#9ca3af',
+    'stroke-width': 0.5,
+    'pointer-events': 'none',
+  });
+  g.insertBefore(rect, t);
+}
+
+function bboxOf(pts: Pt[]): { minX: number; maxX: number; minY: number; maxY: number } {
+  return {
+    minX: Math.min(...pts.map((p) => p.x)),
+    maxX: Math.max(...pts.map((p) => p.x)),
+    minY: Math.min(...pts.map((p) => p.y)),
+    maxY: Math.max(...pts.map((p) => p.y)),
+  };
 }
 
 function centroid(pts: Pt[]): Pt {
@@ -248,7 +301,7 @@ function renderMarkup(m: Markup): SVGGElement {
     'data-id': m.id,
   });
   const title = el('title');
-  title.textContent = labelText(m);
+  title.textContent = labelText(m, true);
   g.appendChild(title);
   const pts = m.points.map(pdfToView);
 
@@ -268,9 +321,9 @@ function renderMarkup(m: Markup): SVGGElement {
     const end = pts[pts.length - 1] ?? mid;
     // a line too short on screen to carry its label (dozens of proposed wall
     // runs) shows it only when selected; the hover tooltip always has it
-    const text = labelText(m);
+    const text = labelText(m, selected);
     const onScreen = pts.reduce((s, p, i) => (i ? s + Math.hypot(p.x - pts[i - 1].x, p.y - pts[i - 1].y) : 0), 0);
-    if (selected || onScreen >= text.length * 3.5) addLabel(g, text, { x: (mid.x + end.x) / 2, y: (mid.y + end.y) / 2 });
+    if (state.labelsVisible && (selected || onScreen >= text.length * 3.5)) addLabel(g, text, { x: (mid.x + end.x) / 2, y: (mid.y + end.y) / 2 });
   } else if (m.type === 'area' || m.type === 'volume') {
     // colour + texture + opacity per area (nextAreaFill): old markups
     // without those fields fall back to the type colour, solid.
@@ -278,13 +331,20 @@ function renderMarkup(m: Markup): SVGGElement {
     const fillPattern = m.fillPattern ?? 'solid';
     const baseOpacity = m.fillOpacity ?? 0.13;
     g.appendChild(
-      fillPolygon(pts, fillColor, fillPattern, selected ? Math.min(0.45, baseOpacity + 0.1) : baseOpacity, {
+      fillPolygon(pts, fillColor, fillPattern, selected ? Math.min(0.32, baseOpacity + 0.08) : baseOpacity, {
         'stroke-width': selected ? 2.4 : 1.6,
         ...(m.type === 'volume' ? { 'stroke-dasharray': '6 2' } : {}),
       }),
     );
     addVertices(g, pts, fillColor, selected);
-    addLabel(g, labelText(m), centroid(pts));
+    // value only ("57.8 m²") in a small pill at the centroid, clamped inside
+    // the area's own bbox — never clipped at the sheet edge, never covering
+    // a room name outside the area; full "Label: value" only when selected
+    if (state.labelsVisible) {
+      const bb = bboxOf(pts);
+      const tooSmall = bb.maxX - bb.minX < 46 || bb.maxY - bb.minY < 18;
+      if (selected || !tooSmall) addLabel(g, labelText(m, selected), centroid(pts), bb);
+    }
   } else if (m.type === 'perimeter') {
     g.appendChild(
       el('polygon', {
@@ -296,7 +356,7 @@ function renderMarkup(m: Markup): SVGGElement {
       }),
     );
     addVertices(g, pts, color, selected);
-    addLabel(g, labelText(m), centroid(pts));
+    if (state.labelsVisible) addLabel(g, labelText(m, selected), centroid(pts), bboxOf(pts));
   } else if (m.type === 'angle') {
     const [v, a, b] = pts;
     for (const ray of [a, b]) {
@@ -306,7 +366,7 @@ function renderMarkup(m: Markup): SVGGElement {
       );
     }
     addVertices(g, pts, color, selected);
-    addLabel(g, labelText(m), { x: v.x, y: v.y - 8 });
+    if (state.labelsVisible) addLabel(g, labelText(m, selected), { x: v.x, y: v.y - 8 });
   } else if (m.type === 'note') {
     const p = pts[0];
     const g2 = el('g', {});
