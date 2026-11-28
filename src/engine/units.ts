@@ -75,19 +75,66 @@ export function formatVolume(cubicMeters: number, u: DisplayUnit): string {
   return `${v.toFixed(dec)} ${base}³`;
 }
 
-/** Parse a user-entered length like "6", "6.5", "6 6" (ft in) into the unit's value. */
-export function parseLength(raw: string, u: Unit): number | null {
-  const s = raw.trim();
-  if (!s) return null;
-  if (u === 'ft') {
-    // allow 6'6" style
-    const m = s.match(/^(\d+(?:\.\d+)?)\s*(?:'|ft)?\s*(?:(\d+(?:\.\d+)?)\s*(?:"|in)?)?$/i);
-    if (!m) return null;
-    const ft = parseFloat(m[1]);
-    const inch = m[2] ? parseFloat(m[2]) : 0;
-    return ft + inch / 12;
+/** Parse an inches part: "3", "3.5", "1/2", "3 1/2" -> inches. */
+function parseInchesPart(s: string): number | null {
+  const t = s.trim();
+  if (!t) return null;
+  const mixed = t.match(/^(\d+(?:\.\d+)?)\s+(\d+)\s*\/\s*(\d+)$/);
+  if (mixed) {
+    const den = parseFloat(mixed[3]);
+    if (!den) return null;
+    return parseFloat(mixed[1]) + parseFloat(mixed[2]) / den;
   }
-  const v = parseFloat(s.replace(',', '.'));
+  const frac = t.match(/^(\d+)\s*\/\s*(\d+)$/);
+  if (frac) {
+    const den = parseFloat(frac[2]);
+    if (!den) return null;
+    return parseFloat(frac[1]) / den;
+  }
+  if (/^\d+(?:\.\d+)?$/.test(t)) return parseFloat(t);
+  return null;
+}
+
+/**
+ * Parse a user-entered length into the unit's value.
+ * With ft, accepts the way plans write it: "12' 3\"", "12'-3\"", "12 ft 3 in",
+ * "12'3", "12 3", fractional inches ("12' 3 1/2\""), inches only ("39\""),
+ * and plain decimals ("12.25") as before.
+ */
+export function parseLength(raw: string, u: Unit): number | null {
+  const s0 = raw.trim();
+  if (!s0) return null;
+  if (u === 'ft') {
+    // Normalise curly quotes and comma-decimals ("12,25" -> 12.25 ft).
+    const s = s0.replace(/[’‘]/g, "'").replace(/[”]/g, '"').replace(/(\d),(\d)/g, '$1.$2');
+    // Feet + optional inches, with ' / ft / - as the separator.
+    const ftIn = s.match(/^(\d+(?:\.\d+)?)\s*(?:'|ft)\s*[-–—]?\s*(.+?)?\s*(?:"|in)?$/i);
+    if (ftIn) {
+      const inch = ftIn[2] ? parseInchesPart(ftIn[2]) : 0;
+      if (inch == null) return null;
+      const total = parseFloat(ftIn[1]) + inch / 12;
+      return total > 0 ? total : null;
+    }
+    // Inches only: 39" -> 3.25 ft.
+    const inchesOnly = s.match(/^(\d+(?:\.\d+)?(?:\s+\d+\s*\/\s*\d+)?|\d+\s*\/\s*\d+)\s*(?:"|in)$/i);
+    if (inchesOnly) {
+      const inch = parseInchesPart(inchesOnly[1]);
+      if (inch == null) return null;
+      return inch > 0 ? inch / 12 : null;
+    }
+    // Space-separated feet + inches, no marks: "12 3" or "12 3 1/2".
+    const bare = s.match(/^(\d+(?:\.\d+)?)\s+(.+)$/);
+    if (bare) {
+      const inch = parseInchesPart(bare[2]);
+      if (inch == null) return null;
+      const total = parseFloat(bare[1]) + inch / 12;
+      return total > 0 ? total : null;
+    }
+    // Plain decimal feet: "12.25".
+    const v = parseFloat(s);
+    return Number.isFinite(v) && v > 0 && /^\d+(?:\.\d+)?$/.test(s) ? v : null;
+  }
+  const v = parseFloat(s0.replace(',', '.'));
   return Number.isFinite(v) && v > 0 ? v : null;
 }
 

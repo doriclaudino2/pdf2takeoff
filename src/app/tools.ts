@@ -21,7 +21,7 @@ import { dynamicFill, sheetDoorWidthPx, DOOR_CHECK_MAX_PX } from '../engine/dyna
 import { renderRaster } from './raster';
 import type { RasterPage } from '../engine/ports';
 import { scanDeps } from './adapters';
-import { parseLength, toMeters, PRESET_SCALES, METERS_PER_PT, type Unit } from '../engine/units';
+import { parseLength, toMeters, formatLength, PRESET_SCALES, METERS_PER_PT, type Unit } from '../engine/units';
 
 export let onStatusHint: ((text: string) => void) | null = null;
 export function setStatusHint(fn: (text: string) => void): void {
@@ -66,6 +66,42 @@ let calibDrawnText: HTMLElement;
 let calibInput: HTMLInputElement;
 let calibUnitSel: HTMLSelectElement;
 let calibPresetSel: HTMLSelectElement;
+let calibParsed: HTMLElement | null = null;
+
+/**
+ * Feet-and-inches needs ' and " keys, which the iOS decimal keypad does not
+ * have — so with ft the field gets the full keyboard and a ft-in placeholder.
+ * Other units keep the decimal keypad.
+ */
+function syncCalibInputMode(): void {
+  const isFt = calibUnitSel.value === 'ft';
+  calibInput.inputMode = isFt ? 'text' : 'decimal';
+  calibInput.placeholder = isFt ? `e.g. 12' 3"` : 'e.g. 6000 or 6.5';
+}
+
+/** Live feedback under the field: what "12' 3"" was understood as, or why it failed. */
+function syncCalibParsed(): void {
+  if (!calibParsed) return;
+  const raw = calibInput.value.trim();
+  if (!raw) {
+    calibParsed.hidden = true;
+    calibParsed.textContent = '';
+    return;
+  }
+  const unit = calibUnitSel.value as Unit;
+  const value = parseLength(raw, unit);
+  calibParsed.hidden = false;
+  if (value == null) {
+    calibParsed.textContent = unit === 'ft' ? `Couldn't read that — try 12' 3"` : `Couldn't read that number`;
+    calibParsed.classList.add('error');
+    return;
+  }
+  calibParsed.classList.remove('error');
+  calibParsed.textContent =
+    unit === 'ft'
+      ? `${formatLength(toMeters(value, 'ft'), 'ft-in')} = ${value.toFixed(2)} ft`
+      : `${value} ${unit}`;
+}
 
 export function initTools(overlay: SVGSVGElement): void {
   svg = overlay;
@@ -74,6 +110,21 @@ export function initTools(overlay: SVGSVGElement): void {
   calibInput = document.getElementById('calibLength') as HTMLInputElement;
   calibUnitSel = document.getElementById('calibUnit') as HTMLSelectElement;
   calibPresetSel = document.getElementById('calibPreset') as HTMLSelectElement;
+  calibParsed = document.getElementById('calibParsed');
+  calibInput.addEventListener('input', syncCalibParsed);
+  calibUnitSel.addEventListener('change', () => {
+    syncCalibInputMode();
+    syncCalibParsed();
+  });
+  // Depth uses the same ft-in parser, so it needs the full keyboard too.
+  const depthInputEl = document.getElementById('depthInput') as HTMLInputElement | null;
+  const depthUnitEl = document.getElementById('depthUnit') as HTMLSelectElement | null;
+  depthUnitEl?.addEventListener('change', () => {
+    if (!depthInputEl || !depthUnitEl) return;
+    const isFt = depthUnitEl.value === 'ft';
+    depthInputEl.inputMode = isFt ? 'text' : 'decimal';
+    depthInputEl.placeholder = isFt ? `e.g. 1' 6"` : 'e.g. 0.2 or 200';
+  });
 
   calibPresetSel.replaceChildren(new Option('Or pick a standard scale…', ''));
   for (const p of PRESET_SCALES) calibPresetSel.add(new Option(p.label, String(p.ratio)));
@@ -593,6 +644,8 @@ function openCalibModal(): void {
   }
   calibModal.classList.remove('hidden');
   calibUnitSel.value = state.displayUnit === 'ft-in' ? 'ft' : (state.displayUnit as Unit);
+  syncCalibInputMode();
+  syncCalibParsed();
   // iOS only opens the keyboard for focus() inside the tap gesture, and the
   // modal opens from pointerdown on the canvas: focus now, and re-focus on
   // the next frame in case the first call was dropped.
@@ -659,6 +712,9 @@ function openDepthModal(): void {
   depthUnitSel = document.getElementById('depthUnit') as HTMLSelectElement;
   depthInput.value = '';
   depthUnitSel.value = state.displayUnit === 'ft-in' ? 'ft' : (state.displayUnit as Unit);
+  const depthIsFt = depthUnitSel.value === 'ft';
+  depthInput.inputMode = depthIsFt ? 'text' : 'decimal';
+  depthInput.placeholder = depthIsFt ? `e.g. 1' 6"` : 'e.g. 0.2 or 200';
   depthModal.classList.remove('hidden');
   depthInput.focus({ preventScroll: true });
   requestAnimationFrame(() => {
@@ -817,13 +873,18 @@ function applyCalibration(): void {
   const value = parseLength(calibInput.value, unit);
   if (value == null) {
     calibInput.classList.add('invalid');
+    syncCalibParsed();
     setTimeout(() => calibInput.classList.remove('invalid'), 600);
     return;
   }
   const ptDist = distPt(pendingCalib.a, pendingCalib.b);
   const meters = toMeters(value, unit);
   const metersPerPt = meters / ptDist;
-  applyScaleToPages(metersPerPt, `measured ${calibInput.value.trim()} ${unit}`);
+  const measured =
+    unit === 'ft'
+      ? `measured ${formatLength(meters, 'ft-in')} (${value.toFixed(2)} ft)`
+      : `measured ${calibInput.value.trim()} ${unit}`;
+  applyScaleToPages(metersPerPt, measured);
   closeCalibModal();
   renderMarkups();
   emit();

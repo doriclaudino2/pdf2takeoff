@@ -1443,6 +1443,18 @@ td.empty {
   border-radius: 8px;
 }
 
+/* Live read-back of the typed length, e.g. 12'-3" = 12.25 ft. */
+.modal-parsed {
+  color: var(--teal);
+  font-size: 14px;
+  font-weight: 600;
+  margin: -6px 0 12px;
+}
+.modal-parsed.error {
+  color: var(--danger);
+  font-weight: 500;
+}
+
 #calibSampleBtn {
   width: 100%;
   margin: 0 0 12px;
