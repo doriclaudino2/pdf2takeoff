@@ -9,6 +9,7 @@ import { wordsFromTextItem } from '../engine/ocr';
 import { wallRuns, readWallLegend, wallLabel, classesToPropose } from '../engine/wall-runs';
 import { renderMarkups } from './render';
 import { syncUpsertMarkup } from './session';
+import { pushHistory } from './history';
 import { showHint } from './tools';
 
 export async function findWalls(): Promise<void> {
@@ -30,6 +31,7 @@ export async function findWalls(): Promise<void> {
   }
   const cal = calibrationFor(page);
   let runs = 0;
+  pushHistory('Add wall runs');
   for (const c of chosen) {
     for (const piece of c.pieces) {
       const m: Markup = { id: nextId('mk'), page, type: 'length', label: wallLabel(c), points: piece.points, createdAt: Date.now(), status: 'check' };
