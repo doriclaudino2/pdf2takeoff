@@ -33,6 +33,21 @@ interface HistoryEntry {
 const undoStack: HistoryEntry[] = [];
 const redoStack: HistoryEntry[] = [];
 
+/**
+ * Per-point undo while a manual shape is being drawn. The draft lives in
+ * tools.ts (the snapshot stacks here only cover finished markups), so the
+ * tools module reports whether a point can be undone/redone; the buttons
+ * stay enabled for that even when the snapshot stacks are empty.
+ */
+let draftUndoAvailable = false;
+let draftRedoAvailable = false;
+
+export function setDraftUndoState(canUndoPoint: boolean, canRedoPoint: boolean): void {
+  draftUndoAvailable = canUndoPoint;
+  draftRedoAvailable = canRedoPoint;
+  updateHistoryButtons();
+}
+
 function cloneMarkups(list: Markup[]): Markup[] {
   if (typeof structuredClone === 'function') return structuredClone(list);
   return JSON.parse(JSON.stringify(list)) as Markup[];
@@ -111,20 +126,24 @@ export function updateHistoryButtons(): void {
   const blocked = isScanReviewOpen();
   const undoBtn = document.getElementById('undoBtn') as HTMLButtonElement | null;
   if (undoBtn) {
-    undoBtn.disabled = blocked || !undoStack.length;
+    undoBtn.disabled = blocked || (!undoStack.length && !draftUndoAvailable);
     undoBtn.title = blocked
       ? 'Undo is paused while the scan card is open'
-      : undoStack.length
-        ? `Undo ${undoLabel()} (Ctrl+Z)`
-        : 'Nothing to undo';
+      : draftUndoAvailable
+        ? 'Undo last point (Ctrl+Z)'
+        : undoStack.length
+          ? `Undo ${undoLabel()} (Ctrl+Z)`
+          : 'Nothing to undo';
   }
   const redoBtn = document.getElementById('redoBtn') as HTMLButtonElement | null;
   if (redoBtn) {
-    redoBtn.disabled = blocked || !redoStack.length;
+    redoBtn.disabled = blocked || (!redoStack.length && !draftRedoAvailable);
     redoBtn.title = blocked
       ? 'Redo is paused while the scan card is open'
-      : redoStack.length
-        ? `Redo ${redoLabel()} (Ctrl+Shift+Z)`
-        : 'Nothing to redo';
+      : draftRedoAvailable
+        ? 'Redo last point (Ctrl+Shift+Z)'
+        : redoStack.length
+          ? `Redo ${redoLabel()} (Ctrl+Shift+Z)`
+          : 'Nothing to redo';
   }
 }

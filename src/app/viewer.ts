@@ -40,8 +40,8 @@ export let previewLayer: SVGGElement;
 
 export let onFirstRender: (() => void) | null = null;
 
-const MIN_ZOOM = 0.05;
-const MAX_ZOOM = 16;
+export const MIN_ZOOM = 0.05;
+export const MAX_ZOOM = 16;
 const MAX_CANVAS_PIXELS = 2.5e7;
 
 export function initViewer(

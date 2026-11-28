@@ -3,8 +3,8 @@
 // drop and paste, and calls openFiles / openSample / startDemo here.
 
 import { state, subscribe, emit } from './state';
-import { initViewer, loadPdf, renderPage, fitWidth, setZoom, hasDoc, eventToView, viewToPdf } from './viewer';
-import { initTools, setTool, setStatusHint } from './tools';
+import { initViewer, loadPdf, renderPage, fitWidth, setZoom, hasDoc, eventToView, viewToPdf, MIN_ZOOM, MAX_ZOOM } from './viewer';
+import { initTools, setTool, setStatusHint, undoDraftPoint, redoDraftPoint } from './tools';
 import { initTable, renderTable } from './table';
 import { renderMarkups } from './render';
 import { saveAnnotatedPdf, importMarkups } from './pdfio';
@@ -242,18 +242,79 @@ unitSel.addEventListener('change', () => {
 
 $('zoomIn').addEventListener('click', () => setZoom(state.zoom * 1.25));
 $('zoomOut').addEventListener('click', () => setZoom(state.zoom / 1.25));
-$('zoomFit').addEventListener('click', () => {
+function fitZoom(): void {
   if (compareState.active && compareState.a) {
     setZoom((scrollEl.clientWidth - 64) / compareState.a.pageW);
   } else {
     fitWidth();
   }
-});
+}
+$('zoomFit').addEventListener('click', fitZoom);
 
 // --- global Undo/Redo: bottom-left pill in the PDF viewer ---
+// While a manual shape is being drawn the buttons remove/restore the last
+// point; once the shape is finished they fall back to the snapshot history.
 
-$('undoBtn').addEventListener('click', () => undoHistory());
-$('redoBtn').addEventListener('click', () => redoHistory());
+$('undoBtn').addEventListener('click', () => {
+  if (!undoDraftPoint()) undoHistory();
+});
+$('redoBtn').addEventListener('click', () => {
+  if (!redoDraftPoint()) redoHistory();
+});
+
+// --- zoom slider: vertical rail on the left edge (Instagram font-size style) ---
+// Log scale over the same MIN/MAX_ZOOM as pinch/wheel, so the thumb covers
+// the full range and the % readout always matches the bottom pill.
+
+function zoomToFraction(t: number): void {
+  const clamped = Math.min(1, Math.max(0, t));
+  setZoom(Math.exp(Math.log(MIN_ZOOM) + clamped * (Math.log(MAX_ZOOM) - Math.log(MIN_ZOOM))));
+}
+
+function syncZoomRail(): void {
+  const track = $('zoomTrack');
+  const pct = Math.round(state.zoom * 100);
+  const t = (Math.log(state.zoom) - Math.log(MIN_ZOOM)) / (Math.log(MAX_ZOOM) - Math.log(MIN_ZOOM));
+  const clamped = Math.min(1, Math.max(0, t));
+  ($('zoomFill') as HTMLElement).style.height = `${clamped * 100}%`;
+  ($('zoomThumb') as HTMLElement).style.bottom = `${clamped * 100}%`;
+  ($('zoomRailPct') as HTMLElement).textContent = `${pct}%`;
+  track.setAttribute('aria-valuenow', String(pct));
+  track.setAttribute('aria-valuetext', `${pct}%`);
+}
+
+$('zoomRailPlus').addEventListener('click', () => setZoom(state.zoom * 1.25));
+$('zoomRailMinus').addEventListener('click', () => setZoom(state.zoom / 1.25));
+$('zoomRailFit').addEventListener('click', fitZoom);
+{
+  const track = $('zoomTrack') as HTMLElement;
+  let railDragging = false;
+  const zoomFromEvent = (e: PointerEvent): void => {
+    const r = track.getBoundingClientRect();
+    zoomToFraction(1 - (e.clientY - r.top) / r.height); // top of the rail = max zoom
+  };
+  track.addEventListener('pointerdown', (e) => {
+    railDragging = true;
+    track.setPointerCapture(e.pointerId);
+    zoomFromEvent(e);
+  });
+  track.addEventListener('pointermove', (e) => {
+    if (railDragging) zoomFromEvent(e);
+  });
+  const endRailDrag = (): void => {
+    railDragging = false;
+  };
+  track.addEventListener('pointerup', endRailDrag);
+  track.addEventListener('pointercancel', endRailDrag);
+  track.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowUp' || e.key === '+') setZoom(state.zoom * 1.25);
+    else if (e.key === 'ArrowDown' || e.key === '-') setZoom(state.zoom / 1.25);
+    else if (e.key === 'Home') setZoom(MIN_ZOOM);
+    else if (e.key === 'End') setZoom(MAX_ZOOM);
+    else return;
+    e.preventDefault();
+  });
+}
 $('prevPage').addEventListener('click', () => {
   if (state.pageNum > 1) {
     state.pageNum--;
@@ -414,6 +475,7 @@ subscribe(() => {
   ($('prevPage') as HTMLButtonElement).disabled = !hasDoc() || state.pageNum <= 1;
   ($('nextPage') as HTMLButtonElement).disabled = !hasDoc() || state.pageNum >= state.pageCount;
   $('zoomIndicator').textContent = `${Math.round(state.zoom * 100)}%`;
+  syncZoomRail();
 
   renderScaleChip(hasDoc());
   $('fileIndicator').textContent = state.fileName;

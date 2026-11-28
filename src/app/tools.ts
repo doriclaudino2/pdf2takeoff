@@ -8,7 +8,7 @@ import { fillMergesRooms, NOT_A_ROOM_NAME } from '../engine/cad-layers';
 import { dimensionScale, shxWords, checkAgainstDimensions, type DimensionScale } from '../engine/dimensions';
 import { doorBridgesFor } from '../engine/fill-vector';
 import { renderMarkups, renderPreview, type PreviewSpec } from './render';
-import { pushHistory, undoHistory, redoHistory } from './history';
+import { pushHistory, undoHistory, redoHistory, setDraftUndoState } from './history';
 import { compareState } from './compare';
 import { scanForSimilar } from '../engine/scan';
 import { syncUpsertMarkup, syncDeleteMarkup, syncCalibration } from './session';
@@ -54,6 +54,8 @@ const HINTS: Record<string, string> = {
 
 let svg: SVGSVGElement;
 let draft: Pt[] = [];
+/** Points removed from the draft by per-point Undo, restorable by Redo. */
+let draftRedo: Pt[] = [];
 let cursor: Pt | null = null;
 let calibFirst: Pt | null = null;
 let pendingCalib: { a: Pt; b: Pt } | null = null;
@@ -170,14 +172,45 @@ export function setTool(tool: typeof state.tool): void {
     state.activePreset = null;
   }
   draft = [];
+  draftRedo = [];
   calibFirst = null;
   pendingCalib = null;
+  syncDraftButtons();
   svg.classList.toggle('drawing', tool !== 'pan');
   svg.style.cursor =
     tool === 'pan' ? 'grab' : tool === 'count' ? 'copy' : tool === 'scan' ? 'zoom-in' : 'crosshair';
   renderPreview(null);
   hint(HINTS[tool] ?? '');
   emit();
+}
+
+/**
+ * Per-point Undo/Redo while a manual shape is being drawn. Undo removes
+ * ONLY the last point (Redo restores it); once the shape is finished the
+ * on-screen buttons fall back to the snapshot history in history.ts, which
+ * then removes the whole object. The buttons and the Ctrl+Z / Ctrl+Shift+Z
+ * shortcuts share these helpers, so both paths behave the same.
+ */
+function syncDraftButtons(): void {
+  setDraftUndoState(draft.length > 0, draftRedo.length > 0);
+}
+
+export function undoDraftPoint(): boolean {
+  if (!draft.length) return false;
+  draftRedo.push(draft.pop()!);
+  refreshPreview();
+  hint(draft.length ? `Ponto ${draft.length} · Undo tira o último ponto` : HINTS[state.tool] ?? '');
+  syncDraftButtons();
+  return true;
+}
+
+export function redoDraftPoint(): boolean {
+  if (!draftRedo.length) return false;
+  draft.push(draftRedo.pop()!);
+  refreshPreview();
+  hint(`Ponto ${draft.length} · Undo tira o último ponto`);
+  syncDraftButtons();
+  return true;
 }
 
 function eventToPdf(e: PointerEvent | MouseEvent): Pt | null {
@@ -225,12 +258,17 @@ function onPointerDown(e: PointerEvent): void {
     case 'volume':
     case 'viewport':
       draft.push(p);
+      draftRedo = []; // a new point invalidates any undone points
       refreshPreview();
+      hint(`Ponto ${draft.length} · Undo tira o último ponto`);
+      syncDraftButtons();
       break;
     case 'angle':
       draft.push(p);
+      draftRedo = [];
       if (draft.length === 3) finishDraft(); // vertex + two rays
       refreshPreview();
+      syncDraftButtons();
       break;
     case 'count': {
       const m: Markup = {
@@ -483,9 +521,11 @@ function finishDraft(): void {
     }
   }
   draft = [];
+  draftRedo = [];
   renderPreview(null);
   renderMarkups();
   emit();
+  syncDraftButtons();
 }
 
 function pushDraftMarkup(type: 'length' | 'area' | 'perimeter' | 'volume' | 'angle', depth?: number): void {
@@ -918,9 +958,11 @@ function onKeyDown(e: KeyboardEvent): void {
   if (k === 'escape') {
     if (draft.length || calibFirst) {
       draft = [];
+      draftRedo = [];
       calibFirst = null;
       renderPreview(null);
       hint(HINTS[state.tool]);
+      syncDraftButtons();
     } else if (state.selectedId) {
       state.selectedId = null;
       renderMarkups();
@@ -934,8 +976,7 @@ function onKeyDown(e: KeyboardEvent): void {
   }
   if (k === 'backspace') {
     if (draft.length) {
-      draft.pop();
-      refreshPreview();
+      undoDraftPoint();
       return; // don't delete a selected markup while drawing
     }
   }
@@ -955,17 +996,12 @@ function onKeyDown(e: KeyboardEvent): void {
   // pops its last vertex first; the scan card keeps its own Undo.
   if ((e.metaKey || e.ctrlKey) && k === 'z' && !e.shiftKey) {
     e.preventDefault();
-    if (draft.length) {
-      draft.pop();
-      refreshPreview();
-    } else {
-      undoHistory();
-    }
+    if (!undoDraftPoint()) undoHistory();
     return;
   }
   if ((e.metaKey || e.ctrlKey) && (k === 'y' || (k === 'z' && e.shiftKey))) {
     e.preventDefault();
-    redoHistory();
+    if (!redoDraftPoint()) redoHistory();
     return;
   }
   if (toolKeys[k] && !e.metaKey && !e.ctrlKey && !e.altKey) {

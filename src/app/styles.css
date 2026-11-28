@@ -773,6 +773,104 @@ select.btn {
   background: var(--line);
 }
 
+/* zoom slider: slim vertical rail on the left edge, Instagram font-size style.
+   Same zoom state as the bottom pill and pinch — drag the thumb, tap the
+   track to jump, or use the small + / − / Fit buttons. */
+.zoom-rail {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 26;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 4px;
+  border-radius: 999px;
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom-rail button {
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--text-dim);
+  font: 600 18px var(--font);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.zoom-rail button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.zoom-rail button#zoomRailFit {
+  width: 36px;
+  height: 24px;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.zoom-track {
+  position: relative;
+  width: 4px;
+  height: 160px;
+  border-radius: 2px;
+  background: var(--line);
+  cursor: pointer;
+  touch-action: none;
+}
+
+.zoom-track:focus-visible {
+  outline: 2px solid var(--accent, #4a90d9);
+  outline-offset: 4px;
+}
+
+.zoom-fill {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  border-radius: 2px;
+  background: var(--text-dim);
+}
+
+.zoom-thumb {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--raised);
+  border: 2px solid var(--text);
+  box-shadow: var(--shadow);
+  transform: translate(-50%, 50%);
+  pointer-events: none;
+}
+
+#zoomRailPct {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  writing-mode: horizontal-tb;
+}
+
+@media (max-width: 600px) {
+  .zoom-track {
+    height: 120px;
+  }
+}
+
 /* undo/redo: a floating pill, bottom left above the zoom pill */
 .history-pill {
   position: absolute;
@@ -789,16 +887,23 @@ select.btn {
 }
 
 .history-pill button {
-  height: 44px;
-  min-width: 44px;
-  padding: 0 8px;
+  height: 48px;
+  min-width: 48px;
+  padding: 0 10px;
   border: 0;
   border-radius: 7px;
   background: none;
-  color: var(--text-dim);
-  font: 500 20px var(--font);
-  line-height: 1;
+  color: var(--text);
   cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.history-pill button svg {
+  width: 26px;
+  height: 26px;
+  display: block;
 }
 
 .history-pill button:hover:not(:disabled) {
