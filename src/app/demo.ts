@@ -17,6 +17,7 @@ import { loadPdf, renderPage } from './viewer';
 import { setTool } from './tools';
 import { renderMarkups } from './render';
 import { exitCompare } from './compare';
+import { resetHistory } from './history';
 import { formatLength, formatArea } from '../engine/units';
 
 let playing = false;
@@ -65,6 +66,7 @@ export async function playDemo(): Promise<void> {
     caption('1/5', 'Opening a real drawing: a 1:100 floor plan. It renders on your machine; nothing uploads.');
     const resp = await fetch('examples/sample-floor-plan.pdf');
     await loadPdf(new Uint8Array(await resp.arrayBuffer()), 'sample-floor-plan.pdf');
+    resetHistory(); // the scripted takeoff below is not user edits to undo
     window.scrollTo(0, 0);
     await renderPage();
     renderMarkups();
