@@ -380,6 +380,8 @@ body.landing #sidebar,
 body.landing #pageStrip,
 body.landing .hint-pill,
 body.landing .zoom-pill,
+body.landing .zoom-rail,
+body.landing .history-pill,
 body.landing .scan-card {
   display: none;
 }

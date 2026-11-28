@@ -775,12 +775,14 @@ select.btn {
 
 /* zoom slider: slim vertical rail on the left edge, Instagram font-size style.
    Same zoom state as the bottom pill and pinch — drag the thumb, tap the
-   track to jump, or use the small + / − / Fit buttons. */
+   track to jump, or use the small + / − / Fit buttons.
+   Top-anchored under the hint pill (not vertically centred): a centred rail
+   sat over the middle of the plan where the user draws, while the top-left
+   corner is sheet margin on most drawings. */
 .zoom-rail {
   position: absolute;
   left: 8px;
-  top: 50%;
-  transform: translateY(-50%);
+  top: 76px;
   z-index: 26;
   display: flex;
   flex-direction: column;
@@ -1018,13 +1020,16 @@ select.btn {
   padding-left: 4px;
 }
 
-/* the page strip takes the bottom of the canvas: float the pills above it */
+/* the page strip takes the bottom of the canvas: float the pills above it.
+   The strip is a known ~90px tall (68px thumbs + padding + border), so these
+   lifts clear it with room — the old values overlapped once real (tall)
+   thumbnails rendered. */
 #workspace:has(#pageStrip:not(.hidden)) :is(.zoom-pill, .scan-card) {
-  bottom: 112px;
+  bottom: 116px;
 }
 
 #workspace:has(#pageStrip:not(.hidden)) .history-pill {
-  bottom: 160px;
+  bottom: 172px;
 }
 
 /* ---------- landing hero ---------- */
@@ -2105,8 +2110,9 @@ table.demo-results td.mono {
 .page-thumb img {
   display: block;
   width: 104px;
-  height: auto;
-  min-height: 40px;
+  height: 68px;
+  object-fit: cover;
+  object-position: center;
   background: #fff;
 }
 

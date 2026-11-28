@@ -277,7 +277,7 @@
           <span id="cursorPos" aria-hidden="true"></span>
         </div>
 
-        <div class="zoom-rail" role="group" aria-label="Zoom slider">
+        <div class="zoom-rail hidden" id="zoomRail" role="group" aria-label="Zoom slider">
           <button type="button" id="zoomRailPlus" aria-label="Zoom in">+</button>
           <div class="zoom-track" id="zoomTrack" role="slider" tabindex="0" aria-label="Zoom" aria-valuemin="5" aria-valuemax="1600" aria-valuenow="100" aria-valuetext="100%">
             <div class="zoom-fill" id="zoomFill"></div>
@@ -288,7 +288,7 @@
           <button type="button" id="zoomRailFit" aria-label="Fit width">Fit</button>
         </div>
 
-        <div class="history-pill" role="group" aria-label="Undo and redo">
+        <div class="history-pill hidden" id="historyPill" role="group" aria-label="Undo and redo">
           <button type="button" id="undoBtn" aria-label="Undo (Ctrl+Z)" title="Nothing to undo" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
           <button type="button" id="redoBtn" aria-label="Redo (Ctrl+Shift+Z)" title="Nothing to redo" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
         </div>

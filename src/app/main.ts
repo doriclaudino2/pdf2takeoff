@@ -446,6 +446,14 @@ subscribe(() => {
   // tool is the whole page (scrollers were running into marketing below)
   $('seo')?.classList.toggle('hidden', hasDoc() || compareState.active);
   updateLanding();
+  // viewer chrome (zoom rail, undo/redo pill) only exists once a drawing is
+  // open — on the home screen they floated over the landing hero. The CSS
+  // body.landing rule is the first line of defence; this keeps them hidden
+  // whenever the landing class lags (deep link, demo start) and shows them
+  // the moment openPdf/openSample succeeds.
+  const docOpen = hasDoc() || compareState.active || document.body.classList.contains('demo');
+  $('zoomRail').classList.toggle('hidden', !docOpen);
+  $('historyPill').classList.toggle('hidden', !docOpen);
   if (compareState.active) {
     $('cmpAName').textContent = compareState.a?.name ?? '-';
     $('cmpBName').textContent = compareState.b?.name ?? '-';
