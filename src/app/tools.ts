@@ -8,6 +8,7 @@ import { fillMergesRooms, NOT_A_ROOM_NAME } from '../engine/cad-layers';
 import { dimensionScale, shxWords, checkAgainstDimensions, type DimensionScale } from '../engine/dimensions';
 import { doorBridgesFor } from '../engine/fill-vector';
 import { renderMarkups, renderPreview, type PreviewSpec } from './render';
+import { pushHistory, undoHistory, redoHistory } from './history';
 import { compareState } from './compare';
 import { scanForSimilar } from '../engine/scan';
 import { syncUpsertMarkup, syncDeleteMarkup, syncCalibration } from './session';
@@ -86,6 +87,24 @@ export function initTools(overlay: SVGSVGElement): void {
 
   document.getElementById('calibCancel')?.addEventListener('click', closeCalibModal);
   document.getElementById('calibApply')?.addEventListener('click', applyCalibration);
+  // One tap for the sample plan: its scale is printed on the sheet (1:100,
+  // dimensions in metres), so no typing is needed at all.
+  document.getElementById('calibSampleBtn')?.addEventListener('click', () => {
+    if (!applyRatioToPages(100, 'sample 1:100 @ A4 (12.00 m × 8.00 m)')) {
+      hint(NO_PAPER_HINT);
+      return;
+    }
+    closeCalibModal();
+    renderMarkups();
+    emit();
+    hint('Scale set: 1:100 · sample plan 12.00 m × 8.00 m — press L for length, A for area');
+    void checkRatioAgainstDimensions(state.pageNum, 100);
+  });
+  // Taps inside a modal card must never reach the backdrop's close handler:
+  // on a phone a tap on the input used to dismiss the modal instead of typing.
+  for (const card of document.querySelectorAll('.modal-card')) {
+    card.addEventListener('pointerdown', (e) => e.stopPropagation());
+  }
   document.getElementById('depthCancel')?.addEventListener('click', closeDepthModal);
   document.getElementById('vpCancel')?.addEventListener('click', closeVpModal);
   document.getElementById('vpApply')?.addEventListener('click', applyViewport);
@@ -209,6 +228,7 @@ function onPointerDown(e: PointerEvent): void {
         points: [p],
         createdAt: Date.now(),
       };
+      pushHistory('Add count');
       state.markups.push(m);
       state.lastAction = null;
       syncUpsertMarkup(m);
@@ -226,6 +246,7 @@ function onPointerDown(e: PointerEvent): void {
         points: [p],
         createdAt: Date.now(),
       };
+      pushHistory('Add note');
       state.markups.push(note);
       state.lastAction = null;
       syncUpsertMarkup(note);
@@ -254,9 +275,16 @@ function beginDrag(m: import('./state').Markup, vtxIdx: number | null, e: Pointe
   if (!start) return;
   const before = m.points.map((p) => ({ ...p }));
   state.lastAction = { kind: 'move', id: m.id, before };
+  // one history entry per drag gesture, pushed on the first real move so a
+  // plain click on a markup leaves the undo stack alone
+  let pushed = false;
   const move = (ev: PointerEvent) => {
     const cur = eventToPdf(ev);
     if (!cur) return;
+    if (!pushed) {
+      pushHistory('Move markup');
+      pushed = true;
+    }
     if (vtxIdx != null && vtxIdx >= 0 && vtxIdx < m.points.length) {
       m.points[vtxIdx] = cur;
     } else {
@@ -341,6 +369,7 @@ async function runFill(p: Pt): Promise<void> {
       points: result.points,
       createdAt: Date.now(),
     };
+    pushHistory('Add fill');
     state.markups.push(m);
     state.lastAction = null;
     syncUpsertMarkup(m);
@@ -386,6 +415,8 @@ async function runScan(p: Pt): Promise<void> {
   }
   const fallbackLabel = state.activePreset?.type === 'count' ? state.activePreset.label : 'Scanned symbol';
   // review first: every hit is proposed as 'check' and the card asks a person
+  // one history entry for the whole batch, pushed before the first hit lands
+  pushHistory(`Add scan (${hits.length} hits)`);
   const added: Markup[] = [];
   const doubtful = new Set<string>();
   let example: string | null = null;
@@ -444,6 +475,7 @@ function finishDraft(): void {
 }
 
 function pushDraftMarkup(type: 'length' | 'area' | 'perimeter' | 'volume' | 'angle', depth?: number): void {
+  pushHistory(`Add ${type}`);
   state.markups.push({
     id: nextId('mk'),
     page: state.pageNum,
@@ -478,9 +510,34 @@ function openCalibModal(): void {
   calibDrawnText.textContent = `You drew ${paperMm.toFixed(1)} mm on paper.`;
   calibInput.value = '';
   calibPresetSel.value = '';
+  // Show the scale already on this page, if any, so the user can see what
+  // they are replacing instead of calibrating blind.
+  const current = document.getElementById('calibCurrent');
+  const cal = state.calibrations.get(state.pageNum);
+  if (current) {
+    if (cal) {
+      const ratio = ratioOn(state.pageNum, cal.metersPerPt);
+      current.textContent =
+        ratio === null
+          ? `Current scale: ${cal.metersPerPt.toFixed(4)} m per point · ${cal.source}`
+          : `Current scale: 1:${Math.round(ratio)} · ${cal.source}`;
+      current.hidden = false;
+    } else {
+      current.hidden = true;
+    }
+  }
+  // The sample plan is drawn 1:100 in metres: offer it as one tap, no typing.
+  const sampleBtn = document.getElementById('calibSampleBtn');
+  if (sampleBtn) sampleBtn.hidden = !state.fileName.startsWith('sample-floor-plan');
   calibModal.classList.remove('hidden');
   calibUnitSel.value = state.displayUnit === 'ft-in' ? 'ft' : (state.displayUnit as Unit);
-  calibInput.focus();
+  // iOS only opens the keyboard for focus() inside the tap gesture, and the
+  // modal opens from pointerdown on the canvas: focus now, and re-focus on
+  // the next frame in case the first call was dropped.
+  calibInput.focus({ preventScroll: true });
+  requestAnimationFrame(() => {
+    if (document.activeElement !== calibInput) calibInput.focus({ preventScroll: true });
+  });
 }
 
 function closeCalibModal(): void {
@@ -538,7 +595,10 @@ function openDepthModal(): void {
   depthInput.value = '';
   depthUnitSel.value = state.displayUnit === 'ft-in' ? 'ft' : (state.displayUnit as Unit);
   depthModal.classList.remove('hidden');
-  depthInput.focus();
+  depthInput.focus({ preventScroll: true });
+  requestAnimationFrame(() => {
+    if (document.activeElement !== depthInput) depthInput.focus({ preventScroll: true });
+  });
 }
 
 function closeDepthModal(): void {
@@ -856,6 +916,7 @@ function onKeyDown(e: KeyboardEvent): void {
   }
   if ((k === 'delete' || k === 'backspace') && state.selectedId) {
     const deleted = state.selectedId;
+    pushHistory('Delete markup');
     state.markups = state.markups.filter((m) => m.id !== state.selectedId);
     state.selectedId = null;
     if (deleted) syncDeleteMarkup(deleted);
@@ -863,30 +924,23 @@ function onKeyDown(e: KeyboardEvent): void {
     emit();
     return;
   }
-  if ((e.metaKey || e.ctrlKey) && k === 'z') {
+  // Global Undo/Redo (history.ts): a snapshot per action, so Ctrl+Z restores
+  // the takeoff as it was before the last add, delete, drag, rename or
+  // status change — not just the newest markup. A draft in progress still
+  // pops its last vertex first; the scan card keeps its own Undo.
+  if ((e.metaKey || e.ctrlKey) && k === 'z' && !e.shiftKey) {
     e.preventDefault();
     if (draft.length) {
       draft.pop();
       refreshPreview();
-    } else if (state.lastAction?.kind === 'move') {
-      const moved = state.markups.find((x) => x.id === state.lastAction!.id);
-      if (moved) {
-        moved.points = state.lastAction.before;
-        state.lastAction = null;
-        syncUpsertMarkup(moved);
-        renderMarkups();
-        emit();
-        return;
-      }
+    } else {
+      undoHistory();
     }
-    if (state.markups.length) {
-      const newest = state.markups.reduce((a, b) => (a.createdAt > b.createdAt ? a : b));
-      state.markups = state.markups.filter((m) => m.id !== newest.id);
-      if (state.selectedId === newest.id) state.selectedId = null;
-      syncDeleteMarkup(newest.id);
-      renderMarkups();
-      emit();
-    }
+    return;
+  }
+  if ((e.metaKey || e.ctrlKey) && (k === 'y' || (k === 'z' && e.shiftKey))) {
+    e.preventDefault();
+    redoHistory();
     return;
   }
   if (toolKeys[k] && !e.metaKey && !e.ctrlKey && !e.altKey) {

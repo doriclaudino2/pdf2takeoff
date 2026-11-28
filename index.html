@@ -277,6 +277,11 @@
           <span id="cursorPos" aria-hidden="true"></span>
         </div>
 
+        <div class="history-pill" role="group" aria-label="Undo and redo">
+          <button type="button" id="undoBtn" aria-label="Undo (Ctrl+Z)" title="Nothing to undo" disabled>↶</button>
+          <button type="button" id="redoBtn" aria-label="Redo (Ctrl+Shift+Z)" title="Nothing to redo" disabled>↷</button>
+        </div>
+
         <div class="scan-card hidden" id="scanCard" role="dialog" aria-label="Scan results">
           <span class="n" id="scanCount"></span>
           <div class="what">
@@ -498,9 +503,10 @@
     <div id="calibModal" class="hidden" role="dialog" aria-modal="true" aria-label="Calibrate scale">
       <div class="modal-card">
         <h3>Calibrate the scale</h3>
+        <p class="modal-current" id="calibCurrent" hidden></p>
         <p class="modal-sub"><span id="calibDrawn"></span> How long is it in the real world?</p>
         <div class="calib-row">
-          <input type="text" id="calibLength" inputmode="decimal" placeholder="e.g. 6000 or 6.5" autocomplete="off" />
+          <input type="text" id="calibLength" inputmode="decimal" enterkeyhint="done" placeholder="e.g. 6000 or 6.5" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Real-world length" />
           <select id="calibUnit" aria-label="Unit">
             <option value="mm">mm</option>
             <option value="cm">cm</option>
@@ -510,6 +516,7 @@
           </select>
         </div>
         <select id="calibPreset" aria-label="Standard scale presets"></select>
+        <button class="btn" id="calibSampleBtn" hidden title="The sample plan is drawn 1:100 in metres">Use sample scale 1:100 (12 m × 8 m plan)</button>
         <button class="btn" id="ocrReadBtn" title="Read the scale or the printed dimension straight off the sheet">Auto-read from sheet</button>
         <label class="chk-wide" style="display:flex;align-items:center;gap:8px;margin:0 0 14px;color:var(--text-dim);cursor:pointer;font-size:12.5px;">
           <input type="checkbox" id="calibAllPages" checked style="accent-color: var(--teal);" />
@@ -541,7 +548,7 @@
         <h3>Volume depth</h3>
         <p class="modal-sub">How thick is the slab / wall / footing you outlined?</p>
         <div class="calib-row">
-          <input type="text" id="depthInput" inputmode="decimal" placeholder="e.g. 0.2 or 200" autocomplete="off" />
+          <input type="text" id="depthInput" inputmode="decimal" enterkeyhint="done" placeholder="e.g. 0.2 or 200" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Depth" />
           <select id="depthUnit" aria-label="Unit">
             <option value="mm">mm</option>
             <option value="cm">cm</option>

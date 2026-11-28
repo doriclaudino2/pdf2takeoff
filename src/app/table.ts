@@ -19,6 +19,7 @@ import { columnValuesFor } from './columns';
 import { isVisibleLayer } from './layers';
 import { fileStem } from './inputs';
 import { COLORS, scanStyle } from './render';
+import { pushHistory } from './history';
 import { templateById, templateSummary, templateMatrix } from '../engine/templates';
 
 let tbody: HTMLElement;
@@ -34,6 +35,7 @@ export function initTable(): void {
       const m = state.markups.find((x) => x.id === st.getAttribute('data-status-for'));
       if (m) {
         // cycle none -> check -> confirmed -> none
+        pushHistory('Change status');
         m.status = m.status === 'check' ? 'confirmed' : m.status === 'confirmed' ? undefined : 'check';
         syncUpsertMarkup(m);
         emit();
@@ -43,6 +45,7 @@ export function initTable(): void {
     const del = target.closest('[data-del]');
     if (del) {
       const id = del.getAttribute('data-del')!;
+      pushHistory('Delete markup');
       state.markups = state.markups.filter((m) => m.id !== id);
       if (state.selectedId === id) state.selectedId = null;
       syncDeleteMarkup(id);
@@ -78,6 +81,7 @@ export function initTable(): void {
     if (input.dataset.labelFor) {
       const m = state.markups.find((x) => x.id === input.dataset.labelFor);
       if (m) {
+        pushHistory('Rename label');
         m.label = input.value.trim() || defaultLabel(m.type);
         syncUpsertMarkup(m);
         emit();
@@ -94,6 +98,7 @@ export function initTable(): void {
   document.getElementById('clearMarkups')?.addEventListener('click', () => {
     if (state.markups.length === 0) return;
     if (!window.confirm(`Remove all ${state.markups.length} measurements in this takeoff?`)) return;
+    pushHistory('Clear all markups');
     state.markups = [];
     state.selectedId = null;
     syncClearMarkups();

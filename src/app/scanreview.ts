@@ -39,6 +39,11 @@ export function isDoubtful(hit: ScanHit, provider: Provider): boolean {
   return provider === 'detector' && (hit.score ?? 1) < 0.5;
 }
 
+/** A scan session is open: its card owns Undo for the batch (scanUndo). */
+export function isScanReviewOpen(): boolean {
+  return session !== null;
+}
+
 const live = (): Markup[] => (session ? state.markups.filter((m) => session!.ids.includes(m.id)) : []);
 
 function update(m: Markup, status: Markup['status']): void {

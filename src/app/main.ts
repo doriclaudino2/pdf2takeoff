@@ -32,12 +32,13 @@ import {
 } from './compare';
 import { calibrationFor, type Pt } from './state';
 import { initChrome, renderScaleChip } from './chrome';
+import { undoHistory, redoHistory, updateHistoryButtons, resetHistory } from './history';
 import { initCmdk } from './cmdk';
 import { initScanReview } from './scanreview';
 import { initNudges } from './nudge';
 import { initWonder } from './fx/wonder';
 import { prepareFiles, ACCEPT } from './inputs';
-import { formatLength, DISPLAY_UNITS, unitLabel } from '../engine/units';
+import { formatLength, DISPLAY_UNITS, unitLabel, metersPerPtForRatio } from '../engine/units';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -93,6 +94,9 @@ async function openBytes(bytes: Uint8Array, name: string, notes: string[] = []):
       restored = await restoreSession(bytes);
       restoreKind = 'session';
     }
+    // a new document starts with empty undo/redo: undo must never resurrect
+    // the previous file's takeoff (importMarkups/restoreSession replace the list above)
+    resetHistory();
     await renderPage();
     renderMarkups();
     setTool(restored ? 'pan' : 'calibrate');
@@ -149,6 +153,20 @@ export async function openSample(): Promise<void> {
   const resp = await fetch('examples/sample-floor-plan.pdf');
   const buf = await resp.arrayBuffer();
   await openBytes(new Uint8Array(buf), 'sample-floor-plan.pdf');
+  // The sample is a 1:100 A4 plan (12.00 m x 8.00 m, dimensions in metres):
+  // its scale is printed on the sheet, so it arrives calibrated instead of
+  // asking the user to set it from scratch. The regenerated sample also
+  // carries this scale in its PDF metadata (see scripts/make-sample.mjs),
+  // which loadPdf reads; this covers copies made before that change.
+  if (!state.calibrations.get(1)) {
+    state.calibrations.set(1, {
+      metersPerPt: metersPerPtForRatio(100),
+      source: 'sample 1:100 @ A4 (12.00 m × 8.00 m)',
+    });
+    setTool('pan');
+    $('toolHint').textContent = 'Sample scale set: 1:100 · 12.00 m × 8.00 m — measure straight away (L for length, A for area)';
+    emit();
+  }
 }
 
 // ?file=/path.pdf — open a same-origin drawing on load (deep links, tests).
@@ -175,6 +193,7 @@ void (async () => {
 
 export function startDemo(): void {
   updateLanding(); // the demo opens a document: leave landing mode now
+  resetHistory(); // the demo scripts its own takeoff; it is not one undo step
   void playDemo();
 }
 document.getElementById('demoXlsx')?.addEventListener('click', () => exportXlsx());
@@ -221,6 +240,11 @@ $('zoomFit').addEventListener('click', () => {
     fitWidth();
   }
 });
+
+// --- global Undo/Redo: bottom-left pill in the PDF viewer ---
+
+$('undoBtn').addEventListener('click', () => undoHistory());
+$('redoBtn').addEventListener('click', () => redoHistory());
 $('prevPage').addEventListener('click', () => {
   if (state.pageNum > 1) {
     state.pageNum--;
@@ -388,6 +412,7 @@ subscribe(() => {
 
   renderMarkups();
   renderTable();
+  updateHistoryButtons(); // Undo/Redo disabled state follows the stacks
   renderLayers(); // counts + active layer follow the takeoff
   renderLibrary(); // active-chip highlight follows tool/preset changes
   scheduleSave(); // debounced persistence of markups + calibrations

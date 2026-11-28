@@ -773,6 +773,44 @@ select.btn {
   background: var(--line);
 }
 
+/* undo/redo: a floating pill, bottom left above the zoom pill */
+.history-pill {
+  position: absolute;
+  left: 16px;
+  bottom: 64px;
+  z-index: 26;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--raised);
+  box-shadow: var(--shadow);
+}
+
+.history-pill button {
+  height: 44px;
+  min-width: 44px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-dim);
+  font: 500 20px var(--font);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.history-pill button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.history-pill button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
 #cursorPos {
   padding: 0 8px 0 6px;
   color: var(--faint);
@@ -878,6 +916,10 @@ select.btn {
 /* the page strip takes the bottom of the canvas: float the pills above it */
 #workspace:has(#pageStrip:not(.hidden)) :is(.zoom-pill, .scan-card) {
   bottom: 112px;
+}
+
+#workspace:has(#pageStrip:not(.hidden)) .history-pill {
+  bottom: 160px;
 }
 
 /* ---------- landing hero ---------- */
@@ -1265,15 +1307,59 @@ td.empty {
   background: var(--field);
   border: 1px solid var(--line-strong);
   color: var(--text);
-  font-size: 13px;
-  padding: 10px 12px;
+  /* 17px: iOS Safari zooms the page when an input under 16px is focused,
+     which used to push the field off-screen and made typing feel broken. */
+  font-size: 17px;
+  min-height: 52px;
+  padding: 14px 12px;
   border-radius: 10px;
+}
+
+.modal-card .btn {
+  min-height: 48px;
+}
+
+.modal-current {
+  color: var(--text);
+  font-size: 13px;
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+#calibSampleBtn {
+  width: 100%;
+  margin: 0 0 12px;
+  border-color: var(--teal);
+  color: var(--teal);
 }
 
 #ocrReadBtn {
   margin: 0 0 14px;
   border-color: var(--line-strong);
   color: var(--text);
+}
+
+/* On a phone the modal is a bottom sheet, so the field stays above the
+   keyboard instead of centred behind it. */
+@media (max-width: 600px) {
+  #calibModal,
+  #vpModal,
+  #depthModal,
+  #cmdk {
+    place-items: end center;
+  }
+
+  .modal-card {
+    width: 100%;
+    max-width: 100%;
+    max-height: 92dvh;
+    overflow-y: auto;
+    border-radius: 18px 18px 0 0;
+    padding: 20px 20px calc(20px + env(safe-area-inset-bottom));
+  }
 }
 
 .modal-card h3 {
@@ -1299,9 +1385,11 @@ td.empty {
   background: var(--field);
   border: 1px solid var(--line-strong);
   color: var(--text);
-  font-size: 15px;
+  /* 17px + 52px tall: no iOS focus zoom, and a full 44px+ tap target. */
+  font-size: 17px;
   font-family: var(--mono);
-  padding: 10px 13px;
+  min-height: 52px;
+  padding: 14px 16px;
   border-radius: 10px;
   min-width: 0;
 }
@@ -1331,8 +1419,9 @@ td.empty {
   background: var(--field);
   border: 1px solid var(--line-strong);
   color: var(--text);
-  font-size: 13px;
-  padding: 10px 12px;
+  font-size: 17px;
+  min-height: 52px;
+  padding: 14px 12px;
   border-radius: 10px;
 }
 
