@@ -975,11 +975,6 @@ select.btn {
   transform: translateX(-50%) scale(0.97);
 }
 
-#closeShapeBtn:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
 #cursorPos {
   padding: 0 8px 0 6px;
   color: var(--faint);

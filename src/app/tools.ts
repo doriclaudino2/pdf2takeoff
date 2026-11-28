@@ -321,9 +321,11 @@ function syncDraftButtons(): void {
 /**
  * The "Fechar área" button: the main way to close a manual shape
  * (double-click stays as an extra, tapping the first point as a shortcut).
- * Big, bottom-centre, thumb-reachable; visible only while a closable tool
- * has a draft, disabled until the shape has enough points. No auto-close
- * timer — pausing to think must never lose work.
+ * Big, bottom-centre, thumb-reachable; hidden until the shape has enough
+ * points to close (3 for an area, 2 for a line) and gone again the moment
+ * a point is removed and it drops below that — never a transparent
+ * disabled button with a counter. No auto-close timer — pausing to think
+ * must never lose work.
  */
 const CLOSABLE: Record<string, { min: number; label: string }> = {
   length: { min: 2, label: '✓ Concluir linha' },
@@ -337,13 +339,15 @@ function syncCloseButton(): void {
   const btn = document.getElementById('closeShapeBtn') as HTMLButtonElement | null;
   if (!btn) return;
   const spec = CLOSABLE[state.tool];
-  if (!spec || state.panMode) {
+  // hidden until the draft can actually close; removing a point drops it
+  // back below the minimum and the button disappears again
+  if (!spec || state.panMode || draft.length < spec.min) {
     btn.classList.add('hidden');
     return;
   }
   btn.classList.remove('hidden');
-  btn.textContent = draft.length >= spec.min ? spec.label : `${spec.label} (${draft.length}/${spec.min} pontos)`;
-  btn.disabled = draft.length < spec.min;
+  btn.textContent = spec.label;
+  btn.disabled = false;
 }
 
 /** Erase one vertex of a finished markup; the polygon reconnects across
@@ -644,6 +648,16 @@ function onDoubleClick(e: MouseEvent): void {
 // the raster (dynamicfill), so reusing it for the next fill on the same page
 // skips that work too; a new document or page just misses the cache.
 let fillRaster: { doc: unknown; page: number; clean: boolean; raster: RasterPage } | null = null;
+
+/**
+ * Drop the fill's cached raster, so the next fill renders the page and
+ * rebuilds its page-wide state from zero. Called when a document opens
+ * and from the ⋯ menu ("Recomeçar fill") — a reopened PDF must never
+ * reuse a fill computed from an older render of the sheet.
+ */
+export function clearFillCache(): void {
+  fillRaster = null;
+}
 
 /**
  * Text boxes for the fill (the call the headless/CLI path already made,

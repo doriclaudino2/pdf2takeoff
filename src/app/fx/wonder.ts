@@ -187,12 +187,24 @@ export function initWonder(): void {
 
   // --- chrome moments --------------------------------------------------------------
   const rail = document.querySelector<HTMLElement>('.rail')!;
+  // The smoke slides left-to-right across the rail to the icon just
+  // clicked — inside the rail container, not the whole screen. On a phone
+  // the rail is a horizontal scrolling row (~570 px of buttons in a ~390 px
+  // window), so two things used to break it for the newer icons: the fx
+  // canvas only covered the visible window, and the endpoints were measured
+  // in viewport space while the canvas sits at the content origin — once
+  // scrolled, the smoke was displaced by scrollLeft and the far icon fell
+  // outside the canvas entirely. Fix, container-scoped: scroll the target
+  // into view first, measure endpoints in content coordinates (viewport
+  // offset + scroll offset), and size the canvas to the rail's full
+  // scrollable content (chromeMoment's `size`).
   const railFlow = (from: HTMLElement, to: HTMLElement) => {
+    to.scrollIntoView({ inline: 'nearest', block: 'nearest' });
     const r = rail.getBoundingClientRect();
     const a = from.getBoundingClientRect();
     const b = to.getBoundingClientRect();
-    const p0 = [a.left + a.width / 2 - r.left, a.top + a.height / 2 - r.top];
-    const p1 = [b.left + b.width / 2 - r.left, b.top + b.height / 2 - r.top];
+    const p0 = [a.left + a.width / 2 - r.left + rail.scrollLeft, a.top + a.height / 2 - r.top + rail.scrollTop];
+    const p1 = [b.left + b.width / 2 - r.left + rail.scrollLeft, b.top + b.height / 2 - r.top + rail.scrollTop];
     const len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
     if (len < 4) return;
     const u = [(p1[0] - p0[0]) / len, (p1[1] - p0[1]) / len];
@@ -203,8 +215,13 @@ export function initWonder(): void {
       const along = dx * u[0] + dy * u[1];
       const across = dx * u[1] - dy * u[0];
       return Math.exp(-((along / (14 + 22 * Math.sin(Math.PI * t))) ** 2)) * Math.exp(-((across / 11) ** 2)) * 1.1;
-    });
+    }, 2, { w: rail.scrollWidth, h: rail.scrollHeight });
   };
+  // the Pan hand button (#panModeBtn) carries no data-tool — it is a mode,
+  // not a tool, and must stay that way (the rail's click handler would call
+  // setTool with an invalid id) — so resolve it by id, not by data-tool
+  const panBtn = () => document.getElementById('panModeBtn') as HTMLElement | null;
+  const toolBtn = (tool: string) => rail.querySelector<HTMLElement>(`[data-tool="${tool}"]`);
 
   const card = document.getElementById('scanCard')!;
   new MutationObserver(() => {
@@ -225,6 +242,7 @@ export function initWonder(): void {
   // --- watching state ------------------------------------------------------------------
   let lastFile = state.fileName;
   let lastTool = state.tool;
+  let lastPanMode = state.panMode;
   let lastScale = '';
   let known = new Set(state.markups.map((m) => m.id));
   let statuses = new Map(state.markups.map((m) => [m.id, m.status]));
@@ -267,11 +285,18 @@ export function initWonder(): void {
     }
     statuses = new Map(state.markups.map((m) => [m.id, m.status]));
 
-    if (state.tool !== lastTool) {
-      const from = rail.querySelector<HTMLElement>(`[data-tool="${lastTool}"]`);
-      const to = rail.querySelector<HTMLElement>(`[data-tool="${state.tool}"]`);
+    // the smoke slides to the icon just clicked — including the Pan hand,
+    // which is a mode, not a tool (resolved by id, see panBtn above)
+    const toolChanged = state.tool !== lastTool;
+    const panChanged = state.panMode !== lastPanMode;
+    if (toolChanged || panChanged) {
+      const from = lastPanMode ? panBtn() : toolBtn(lastTool);
+      const to = state.panMode ? panBtn() : toolBtn(state.tool);
       lastTool = state.tool;
-      if (from && to && getComputedStyle(rail).display !== 'none') railFlow(from, to);
+      lastPanMode = state.panMode;
+      // when the tool changes in the same emit as panMode (Pan is a detour
+      // that stashes the tool), the tool flow already covers the motion
+      if (from && to && !(toolChanged && panChanged) && getComputedStyle(rail).display !== 'none') railFlow(from, to);
     }
 
     const cal = state.calibrations.get(state.pageNum);

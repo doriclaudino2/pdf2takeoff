@@ -4,7 +4,7 @@
 
 import { state, subscribe, emit } from './state';
 import { initViewer, loadPdf, renderPage, fitWidth, setZoom, hasDoc, eventToView, viewToPdf, MIN_ZOOM, MAX_ZOOM } from './viewer';
-import { initTools, setTool, setPanMode, setStatusHint, undoDraftPoint, redoDraftPoint } from './tools';
+import { initTools, setTool, setPanMode, setStatusHint, undoDraftPoint, redoDraftPoint, clearFillCache } from './tools';
 import { initTable, renderTable } from './table';
 import { renderMarkups } from './render';
 import { saveAnnotatedPdf, importMarkups } from './pdfio';
@@ -86,6 +86,7 @@ async function openBytes(bytes: Uint8Array, name: string, notes: string[] = []):
   $('loading').classList.remove('hidden');
   try {
     await loadPdf(bytes, name);
+    clearFillCache(); // every open starts the fill from zero, never from a stale raster
     window.scrollTo(0, 0);
     dropzone.classList.add('hidden');
     let restored = await importMarkups();
@@ -360,6 +361,11 @@ $('scaleBadge').addEventListener('click', () => {
 $('labelsBtn').addEventListener('click', () => {
   state.labelsVisible = !state.labelsVisible;
   emit();
+});
+
+$('refillBtn').addEventListener('click', () => {
+  clearFillCache();
+  $('toolHint').textContent = 'Fill recomeçado do zero · toque num cômodo para preencher';
 });
 
 $('sessionBtn').addEventListener('click', () => {

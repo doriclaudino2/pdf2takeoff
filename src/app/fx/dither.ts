@@ -85,6 +85,9 @@ interface Moment {
  * A chrome moment: a short dither burst over an element (a button, a row, the
  * rail) on a state change. `fn(x, y, w, h, t)` in the element's CSS pixels,
  * t from 0 to 1; the overlay canvas removes itself when the moment ends.
+ * `size` overrides the canvas size: a scrolling container (the rail on a
+ * phone) needs its full scrollable content covered, not just the visible
+ * window — otherwise a moment aimed at a scrolled-out icon is clipped.
  */
 export function chromeMoment(
   el: HTMLElement,
@@ -92,20 +95,27 @@ export function chromeMoment(
   colour: string,
   fn: (x: number, y: number, w: number, h: number, t: number) => number,
   cell = 2,
+  size?: { w: number; h: number },
 ): Promise<void> {
   if (reducedMotion() || !el.isConnected) return Promise.resolve();
   if (getComputedStyle(el).position === 'static') el.style.position = 'relative';
   const c = document.createElement('canvas');
   c.className = 'fx-moment';
   c.setAttribute('aria-hidden', 'true');
+  if (size) {
+    // cover the whole scrollable content: the canvas sits at the content
+    // origin and scrolls with it, so its CSS size must be the content size
+    c.style.width = `${size.w}px`;
+    c.style.height = `${size.h}px`;
+  }
   el.append(c);
   const g = c.getContext('2d')!;
   const t0 = performance.now();
   return new Promise((resolve) => {
     const step = (now: number) => {
       const t = Math.min(1, (now - t0) / ms);
-      const w = el.clientWidth;
-      const h = el.clientHeight;
+      const w = size?.w ?? el.clientWidth;
+      const h = size?.h ?? el.clientHeight;
       const dpr = Math.min(2, devicePixelRatio || 1);
       if (c.width !== Math.round(w * dpr)) {
         c.width = Math.round(w * dpr);
