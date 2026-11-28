@@ -142,6 +142,7 @@ function sourceText(source: string): string {
   if (/\(sheet\)$/.test(source)) return 'from title block';
   if (/^drawing units/.test(source)) return /assumed/.test(source) ? 'units assumed' : 'from drawing units';
   if (/^measured |demo/.test(source)) return 'from a dimension';
+  if (/^sample /.test(source)) return 'sample plan';
   if (/^preset /.test(source)) return 'set by hand';
   if (/^printed dimensions/.test(source)) return 'from dimensions';
   return 'set';
