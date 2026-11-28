@@ -3,7 +3,7 @@
 //   sample-floor-plan-rev-b.pdf  — revision B (wall moved, lights reduced, window added)
 // Used for trying the takeoff tools and the overlay compare. Run: npm run sample
 
-import { PDFDocument, StandardFonts, rgb, degrees } from 'pdf-lib';
+import { PDFDict, PDFDocument, PDFName, PDFString, StandardFonts, rgb, degrees } from 'pdf-lib';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -165,6 +165,22 @@ async function buildRevision(rev) {
     x: 60, y: 24, size: 8.5, font: bold, color: mid,
   });
   p2.drawText(`SAMPLE FLOOR PLAN — ${rev.name}`, { x: 60, y: 36, size: 9.5, font: bold, color: ink });
+
+  // The scale is printed on both sheets (1:100 p.1, 1:50 p.2) — carry it in
+  // the PDF info dict too, the same key DXF pages use, so the app opens the
+  // sample already calibrated instead of asking the user to set it.
+  const existing = pdf.context.lookup(pdf.context.trailerInfo.Info);
+  const info = existing instanceof PDFDict ? existing : pdf.context.obj({});
+  if (!(existing instanceof PDFDict)) pdf.context.trailerInfo.Info = pdf.context.register(info);
+  info.set(
+    PDFName.of('Pdf2takeoffDrawingScale'),
+    PDFString.of(
+      JSON.stringify({
+        1: { ratio: 100, unit: 'm', assumed: false },
+        2: { ratio: 50, unit: 'm', assumed: false },
+      }),
+    ),
+  );
 
   return pdf.save();
 }
