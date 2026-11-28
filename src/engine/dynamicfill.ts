@@ -153,6 +153,16 @@ export interface FillHints {
    * touching a wall makes no false neck; wall ink in the box stays.
    */
   textBoxes?: { x0: number; y0: number; x1: number; y1: number }[];
+  /**
+   * Boxes (raster px) of small vector tag outlines — door/window tags
+   * (A1, F1, M1 diamonds), room-number hexagons (B02, B07) and similar
+   * symbols the host read off the vector layer. ALL ink inside is erased
+   * before filling, so a tag outline never bounds the fill or notches its
+   * outline: the fill follows walls only. Tag boxes sit in open floor, so
+   * a wall crossing one is rare; if it happens the gap-closing ladder
+   * bridges the nick like a doorway.
+   */
+  eraseBoxes?: { x0: number; y0: number; x1: number; y1: number }[];
 }
 
 /** Threshold for pixels no closing on the ladder ever turns into wall. */
@@ -1021,6 +1031,18 @@ function pageFill(raster: RasterPage, tolerance: number, hints: FillHints): Page
     const c = raster.toRaster(b.x2, b.y2);
     drawBridge(ink, bridgePx!, w, h, a.x, a.y, c.x, c.y);
   }
+  // Tag outlines first: every pixel inside a host-supplied tag box goes,
+  // before any other analysis — a diamond/hexagon tag is straight thin
+  // ink, so the text-box rule below (curvy ink only) would leave its
+  // outline behind to notch the fill. Erasing first also frees any door
+  // swing arc a tag was touching, so the arc is read as its own piece.
+  for (const b of hints.eraseBoxes ?? []) {
+    const bx0 = Math.max(0, Math.floor(Math.min(b.x0, b.x1)));
+    const bx1 = Math.min(w, Math.ceil(Math.max(b.x0, b.x1)));
+    const by0 = Math.max(0, Math.floor(Math.min(b.y0, b.y1)));
+    const by1 = Math.min(h, Math.ceil(Math.max(b.y0, b.y1)));
+    for (let y = by0; y < by1; y++) for (let i = y * w + bx0, e = y * w + bx1; i < e; i++) ink[i] = 0;
+  }
   // Thin curvy ink: strokes no thicker than a third of the dominant stroke
   // (walls on a filled-wall plan; on a thin-line plan the line weight
   // itself) that lie on no straight run. Glyphs inside the host's text
@@ -1079,7 +1101,7 @@ export function dynamicFill(raster: RasterPage, seed: Pt, tolerance = 150, hints
     byOpts = new Map();
     fillCaches.set(raster, byOpts);
   }
-  const key = JSON.stringify([tolerance, hints.bridges ?? [], hints.textBoxes ?? [], hints.metersPerPt ?? null]);
+  const key = JSON.stringify([tolerance, hints.bridges ?? [], hints.textBoxes ?? [], hints.eraseBoxes ?? [], hints.metersPerPt ?? null]);
   let pf = byOpts.get(key);
   if (!pf || pf.fingerprint !== rasterFingerprint(raster)) {
     pf = pageFill(raster, tolerance, hints);

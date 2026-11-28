@@ -145,7 +145,34 @@ function shortLabel(m: Markup): string {
 function labelText(m: Markup, full = false): string {
   const value = shortLabel(m);
   const isDefault = m.label === defaultLabel(m.type) || m.label === 'Filled area';
-  return !full || isDefault ? value : `${m.label}: ${value}`;
+  // a named area (room name from the plan, e.g. B04 / STORAGE) always shows
+  // its name on the plan — that is the room's identity, not a prefix
+  const namedArea = (m.type === 'area' || m.type === 'volume') && !isDefault;
+  return !full && !namedArea ? value : isDefault ? value : `${m.label}: ${value}`;
+}
+
+/**
+ * CSS background for a markup's own colour + texture, so the table shows
+ * exactly what the plan shows (same colour, same hatch, same opacity).
+ * Patterns are approximated with gradients — the plan's SVG hatches are
+ * the source of truth, these only echo them in a 14px swatch.
+ */
+export function fillSwatchStyle(m: Markup): string {
+  const color = m.fillColor ?? COLORS[m.type] ?? '#64748b';
+  const opacity = m.fillOpacity ?? 0.16;
+  const pat = m.fillPattern ?? 'solid';
+  const hatch = (angle: string, step = 4) => `repeating-linear-gradient(${angle}, ${color} 0 1px, transparent 1px ${step}px)`;
+  const bg =
+    pat === 'diagonal' ? hatch('45deg')
+    : pat === 'crosshatch' ? `${hatch('45deg')}, ${hatch('-45deg')}`
+    : pat === 'horizontal' ? hatch('0deg')
+    : pat === 'vertical' ? hatch('90deg')
+    : pat === 'dots' ? `radial-gradient(circle at 3px 3px, ${color} 1.2px, transparent 1.3px)`
+    : 'none';
+  const hex = /^#([0-9a-f]{6})$/i.exec(color);
+  const rgb = hex ? [0, 2, 4].map((i) => parseInt(hex[1].slice(i, i + 2), 16)).join(', ') : '100, 116, 139';
+  const base = `background-color: rgba(${rgb}, ${opacity})`;
+  return bg === 'none' ? `${base}; background-image: none` : `${base}; background-image: ${bg}; background-size: ${pat === 'dots' ? '7px 7px' : 'auto'}`;
 }
 
 /**

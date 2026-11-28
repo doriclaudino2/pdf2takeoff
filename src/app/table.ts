@@ -11,14 +11,14 @@ import {
   toDelimited,
   xlsxBytes,
 } from '../engine/export';
-import { defaultLabel } from '../engine/geometry';
+import { defaultLabel, pointInPolygon, polygonAreaPt2 } from '../engine/geometry';
 import { formatLength, formatArea, formatVolume } from '../engine/units';
 import { exportReport } from './report';
 import { syncUpsertMarkup, syncDeleteMarkup, syncClearMarkups } from './session';
 import { columnValuesFor } from './columns';
 import { isVisibleLayer } from './layers';
 import { fileStem } from './inputs';
-import { COLORS, scanStyle } from './render';
+import { COLORS, scanStyle, fillSwatchStyle } from './render';
 import { pushHistory } from './history';
 import { templateById, templateSummary, templateMatrix } from '../engine/templates';
 
@@ -86,6 +86,20 @@ export function initTable(): void {
         syncUpsertMarkup(m);
         emit();
       }
+      return;
+    }
+    // moving an item to another room: both rooms' counts update at once,
+    // because the groups below are derived from where items sit
+    const sel = e.target as HTMLSelectElement;
+    if (sel.dataset.roomFor) {
+      const m = state.markups.find((x) => x.id === sel.dataset.roomFor);
+      if (m) {
+        pushHistory('Move to room');
+        m.roomId = sel.value || undefined;
+        m.roomUncertain = false;
+        syncUpsertMarkup(m);
+        emit();
+      }
     }
   });
 
@@ -144,6 +158,47 @@ function filteredMarkups() {
   return rows;
 }
 
+/**
+ * Hierarchy: Sheet (page) → Area (room) → items inside it.
+ *
+ * Assignment rule (also shown under the table): an item belongs to the
+ * room whose WALL it sits in — a door to the room it opens INTO (the
+ * swing side), a window to the room inside its exterior wall. The app
+ * reads that off where the item sits: inside a room polygon it is that
+ * room's; in a doorway gap (inside none) it goes to the nearest room and
+ * is flagged "confirm room", because the swing side could not be read
+ * from the point alone. The room select on a row moves the item to
+ * another room; both rooms' counts update, since groups are derived.
+ */
+export function assignRoom(
+  m: import('./state').Markup,
+  areas: import('./state').Markup[],
+): { room: import('./state').Markup | null; uncertain: boolean } {
+  if (m.roomId) {
+    const manual = areas.find((a) => a.id === m.roomId);
+    if (manual) return { room: manual, uncertain: false };
+  }
+  const p = m.points[0];
+  if (!p) return { room: null, uncertain: false };
+  const containing = areas
+    .filter((a) => pointInPolygon(p, a.points))
+    .sort((a, b) => polygonAreaPt2(a.points) - polygonAreaPt2(b.points)); // smallest room wins (nested rooms)
+  if (containing.length) return { room: containing[0], uncertain: false };
+  // in a doorway gap or outside every room: nearest room, flagged to confirm
+  let best: import('./state').Markup | null = null;
+  let bestD = Infinity;
+  for (const a of areas) {
+    const cx = a.points.reduce((s, q) => s + q.x, 0) / a.points.length;
+    const cy = a.points.reduce((s, q) => s + q.y, 0) / a.points.length;
+    const d = Math.hypot(p.x - cx, p.y - cy);
+    if (d < bestD) {
+      bestD = d;
+      best = a;
+    }
+  }
+  return { room: best, uncertain: best !== null };
+}
+
 export function renderTable(): void {
   tbody.replaceChildren();
   const rows = filteredMarkups();
@@ -156,24 +211,76 @@ export function renderTable(): void {
     tr.innerHTML = `<td colspan="6" class="empty">No measurements match the filter.</td>`;
     tbody.appendChild(tr);
   }
-  for (const m of rows) {
-    const tr = document.createElement('tr');
-    tr.dataset.id = m.id;
-    if (m.id === state.selectedId) tr.classList.add('selected');
-    const { value } = valueParts(m, calibrationForMarkup(m), state.displayUnit);
-    const typeIcon =
-      m.type === 'length' ? '📏' : m.type === 'area' ? '⬡' : m.type === 'count' ? '🔢'
-      : m.type === 'perimeter' ? '↻' : m.type === 'volume' ? '◨' : m.type === 'note' ? '💬' : '∠';
-    tr.innerHTML = `
-      <td class="cell-label"><input data-label-for="${m.id}" value="${escapeAttr(m.label)}" title="Rename" /></td>
-      <td class="cell-type"><span class="tag tag-${m.type}" title="${m.type}">${typeIcon} <span class="tag-word">${m.type}</span></span></td>
-      <td class="cell-num">p${m.page}</td>
-      <td class="cell-measure">${value ? `${escapeHtml(formatMarkupValue(m, calibrationForMarkup(m), state.displayUnit))}` : '<span class="warn">not calibrated</span>'}</td>
-      <td class="cell-status"><button data-status-for="${m.id}" class="status-btn st-${m.status ?? 'none'}" title="${m.status === 'check' ? 'Needs checking — click to confirm' : m.status === 'confirmed' ? 'Confirmed — click to clear' : 'Click to mark for checking'}">${m.status === 'check' ? '⚑' : m.status === 'confirmed' ? '✓' : '○'}</button></td>
-      <td class="cell-del"><button data-del="${m.id}" title="Delete">✕</button></td>`;
-    tbody.appendChild(tr);
+  // hierarchy, per sheet: areas first as group heads, their items nested
+  const pages = [...new Set(rows.map((m) => m.page))].sort((a, b) => a - b);
+  for (const page of pages) {
+    const sheet = document.createElement('tr');
+    sheet.innerHTML = `<td colspan="6" class="sheet-row">Folha · p${page}</td>`;
+    tbody.appendChild(sheet);
+    const onPage = rows.filter((m) => m.page === page);
+    const areas = onPage.filter((m) => m.type === 'area' || m.type === 'volume');
+    const others = onPage.filter((m) => m.type !== 'area' && m.type !== 'volume');
+    const grouped = new Map<string, { room: import('./state').Markup; items: typeof others; uncertain: Set<string> }>();
+    const unassigned: typeof others = [];
+    for (const m of others) {
+      const { room, uncertain } = assignRoom(m, areas);
+      if (!room) {
+        unassigned.push(m);
+        continue;
+      }
+      let g = grouped.get(room.id);
+      if (!g) grouped.set(room.id, (g = { room, items: [], uncertain: new Set() }));
+      g.items.push(m);
+      if (uncertain) g.uncertain.add(m.id);
+    }
+    for (const area of areas) {
+      appendMarkupRow(area, { isRoomHead: true, roomAreas: areas });
+      const g = grouped.get(area.id);
+      for (const m of g?.items ?? []) appendMarkupRow(m, { isChild: true, roomAreas: areas, uncertain: g!.uncertain.has(m.id) });
+    }
+    if (unassigned.length) {
+      const head = document.createElement('tr');
+      head.innerHTML = `<td colspan="6" class="room-row">Sem ambiente</td>`;
+      tbody.appendChild(head);
+      for (const m of unassigned) appendMarkupRow(m, { isChild: true, roomAreas: areas });
+    }
   }
   renderTotals();
+}
+
+/** One table row; a room head carries the area's own colour + texture swatch, a child row is indented and carries a room-move select. */
+function appendMarkupRow(
+  m: import('./state').Markup,
+  opts: { isRoomHead?: boolean; isChild?: boolean; roomAreas: import('./state').Markup[]; uncertain?: boolean },
+): void {
+  const tr = document.createElement('tr');
+  tr.dataset.id = m.id;
+  if (m.id === state.selectedId) tr.classList.add('selected');
+  if (opts.isChild) tr.classList.add('child-row');
+  if (opts.isRoomHead) tr.classList.add('room-row');
+  const { value } = valueParts(m, calibrationForMarkup(m), state.displayUnit);
+  const typeIcon =
+    m.type === 'length' ? '📏' : m.type === 'area' ? '⬡' : m.type === 'count' ? '🔢'
+    : m.type === 'perimeter' ? '↻' : m.type === 'volume' ? '◨' : m.type === 'note' ? '💬' : '∠';
+  const swatch =
+    m.type === 'area' || m.type === 'volume'
+      ? `<span class="fill-swatch" style="${fillSwatchStyle(m)}" title="Colour + texture as on the plan"></span>`
+      : '';
+  const roomSelect =
+    opts.isChild && opts.roomAreas.length > 1
+      ? `<select data-room-for="${m.id}" title="Move to another room" aria-label="Move to another room">${opts.roomAreas
+          .map((a) => `<option value="${a.id}" ${assignRoom(m, opts.roomAreas).room?.id === a.id ? 'selected' : ''}>${escapeHtml(a.label)}</option>`)
+          .join('')}</select>`
+      : '';
+  const confirmBadge = opts.uncertain ? `<span class="room-flag" title="Swing side unclear — confirm which room this belongs to">confirm room</span>` : '';
+  tr.innerHTML = `
+    <td class="cell-label"><input data-label-for="${m.id}" value="${escapeAttr(m.label)}" title="Rename" />${confirmBadge}</td>
+    <td class="cell-type">${swatch}<span class="tag tag-${m.type}" title="${m.type}">${typeIcon} <span class="tag-word">${m.type}</span></span></td>
+    <td class="cell-num">${opts.isChild ? roomSelect || `p${m.page}` : `p${m.page}`}</td>
+    <td class="cell-measure">${value ? `${escapeHtml(formatMarkupValue(m, calibrationForMarkup(m), state.displayUnit))}` : '<span class="warn">not calibrated</span>'}</td>
+    <td class="cell-status"><button data-status-for="${m.id}" class="status-btn st-${m.status ?? 'none'}" title="${m.status === 'check' ? 'Needs checking — click to confirm' : m.status === 'confirmed' ? 'Confirmed — click to clear' : 'Click to mark for checking'}">${m.status === 'check' ? '⚑' : m.status === 'confirmed' ? '✓' : '○'}</button></td>
+    <td class="cell-del"><button data-del="${m.id}" title="Delete">✕</button></td>`;
+  tbody.appendChild(tr);
 }
 
 /** A quantity row's key: one row per label and type, like the exports' groups. */
@@ -227,11 +334,18 @@ function renderTotals(): void {
     row.dataset.key = key;
     row.setAttribute('aria-pressed', String(state.focusLabel === key));
     row.title = `Show only ${g.label} on the drawing`;
-    // the dot follows the area's own fill colour when it has one, so the
-    // list matches the colour + texture on the plan
-    const dotColor = g.items.find((m) => m.fillColor)?.fillColor ?? COLORS[g.type] ?? '#64748b';
+    // the dot follows each area's own colour + texture, so the list
+    // matches the plan: one swatch per distinct fill in the group
+    const swatchItems = g.items.filter((m) => m.fillColor);
+    const seenColors = new Set<string>();
+    const dots = (swatchItems.length ? swatchItems : []).filter((m) => {
+      if (seenColors.has(m.fillColor!)) return false;
+      seenColors.add(m.fillColor!);
+      return true;
+    }).slice(0, 3).map((m) => `<span class="qrow-dot" style="${fillSwatchStyle(m)}"></span>`).join('');
+    const dotHtml = dots || `<span class="qrow-dot" style="background:${COLORS[g.type] ?? '#64748b'}"></span>`;
     row.innerHTML =
-      `<span class="qrow-dot" style="background:${dotColor}"></span>` +
+      dotHtml +
       `<span class="qrow-name"><b>${escapeHtml(g.label)}</b>${sub}</span>` +
       `<span class="qrow-val">${escapeHtml(value)}${unit ? `<em>${escapeHtml(unit)}</em>` : ''}</span>` +
       (extras.length ? `<span class="qrow-extra">${extras.map((x) => `${escapeHtml(x.name)}: ${escapeHtml(x.text)}`).join(' · ')}</span>` : '');

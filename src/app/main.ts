@@ -444,6 +444,7 @@ subscribe(() => {
   const panModeBtn = $('panModeBtn') as HTMLButtonElement;
   panModeBtn.disabled = !hasDoc() || compareState.active;
   panModeBtn.classList.toggle('active', state.panMode);
+  panModeBtn.setAttribute('aria-pressed', String(state.panMode));
 
   // live session UI
   $('sessionBtn').classList.toggle('active', sessionActive());

@@ -22,6 +22,7 @@ import { renderRaster } from './raster';
 import type { RasterPage } from '../engine/ports';
 import { scanDeps } from './adapters';
 import { parseLength, toMeters, formatLength, PRESET_SCALES, METERS_PER_PT, type Unit } from '../engine/units';
+import { pointInPolygon } from '../engine/geometry';
 
 export let onStatusHint: ((text: string) => void) | null = null;
 export function setStatusHint(fn: (text: string) => void): void {
@@ -245,7 +246,9 @@ export function initTools(overlay: SVGSVGElement): void {
  *  ignores markups. Picking any other tool exits it. */
 export function setPanMode(on: boolean): void {
   state.panMode = on;
-  document.getElementById('panModeBtn')?.classList.toggle('active', on);
+  const btn = document.getElementById('panModeBtn');
+  btn?.classList.toggle('active', on);
+  btn?.setAttribute('aria-pressed', String(on));
   svg.style.cursor = on ? 'grab' : state.tool === 'pan' ? 'grab' : state.tool === 'count' ? 'copy' : state.tool === 'scan' ? 'zoom-in' : 'crosshair';
   hint(on ? 'Pan mode: drag anywhere to move the sheet — markups are ignored · H to exit' : HINTS[state.tool] ?? '');
   emit();
@@ -427,6 +430,48 @@ function eventToPdf(e: PointerEvent | MouseEvent): Pt | null {
   return viewToPdf(v);
 }
 
+/**
+ * Drag a vertex of the shape still being drawn: press on a placed dot and
+ * move it — the preview follows live, the draft stays open, no point is
+ * added. A press-and-release without moving on the FIRST dot closes the
+ * shape (the tap-to-close shortcut); on any other dot it leaves it alone.
+ */
+function dragDraftVertex(idx: number, startEv: PointerEvent): void {
+  const start = eventToPdf(startEv);
+  if (!start) return;
+  let moved = false;
+  const move = (ev: PointerEvent) => {
+    const cur = eventToPdf(ev);
+    if (!cur) return;
+    if (Math.hypot(cur.x - start.x, cur.y - start.y) > 2) moved = true;
+    draft[idx] = cur;
+    refreshPreview();
+  };
+  const up = () => {
+    window.removeEventListener('pointermove', move);
+    if (!moved && idx === 0 && draft.length >= 3 && state.tool !== 'length') {
+      finishDraft(); // tap on the first dot closes the shape
+    } else if (moved) {
+      hint(`Ponto movido · ${draft.length} pontos`);
+      syncDraftButtons();
+    }
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up, { once: true });
+}
+
+/** Index of the draft vertex under the pointer, if any (~18 screen px). */
+function draftVertexAt(e: PointerEvent): number {
+  const v = eventToView(e);
+  if (!v) return -1;
+  const tol = 18 / Math.max(state.zoom, 0.05);
+  for (let i = 0; i < draft.length; i++) {
+    const pv = pdfToView(draft[i]);
+    if (Math.hypot(pv.x - v.x, pv.y - v.y) <= tol) return i;
+  }
+  return -1;
+}
+
 function onPointerDown(e: PointerEvent): void {
   if (e.button !== 0) return;
   // Pan mode: the viewer pans from anywhere — never select or drag a markup
@@ -467,22 +512,17 @@ function onPointerDown(e: PointerEvent): void {
     case 'perimeter':
     case 'volume':
     case 'viewport': {
-      // tapping the first point closes the shape — the quick way for a
-      // finger already on the plan (the button is the main way)
-      if (state.tool !== 'length' && draft.length >= 3) {
-        const v0 = eventToView(e);
-        if (v0) {
-          const first = pdfToView(draft[0]);
-          if (Math.hypot(first.x - v0.x, first.y - v0.y) <= 18 / Math.max(state.zoom, 0.05)) {
-            finishDraft();
-            break;
-          }
-        }
+      // pressing on a dot already placed drags it (live preview, draft
+      // stays open); a tap on the first dot closes the shape instead
+      const vtx = draftVertexAt(e);
+      if (vtx >= 0) {
+        dragDraftVertex(vtx, e);
+        break;
       }
       draft.push(p);
       draftRedo = []; // a new point invalidates any undone points
       refreshPreview();
-      hint(`Ponto ${draft.length} · Undo tira o último ponto`);
+      hint(`Ponto ${draft.length} · Undo tira o último ponto · arraste um ponto para mover`);
       syncDraftButtons();
       break;
     }
@@ -605,6 +645,133 @@ function onDoubleClick(e: MouseEvent): void {
 // skips that work too; a new document or page just misses the cache.
 let fillRaster: { doc: unknown; page: number; clean: boolean; raster: RasterPage } | null = null;
 
+/**
+ * Text boxes for the fill (the call the headless/CLI path already made,
+ * but the browser app never did): every text-layer word as a raster box,
+ * padded 15% like headless wordBoxesToRaster. The engine erases the thin
+ * curvy glyph ink inside them, so room names, dimensions and notes never
+ * neck or notch the fill — only walls bound it.
+ */
+function textBoxesFor(raster: RasterPage, items: { str?: string; transform?: number[]; width?: number; height?: number }[]): { x0: number; y0: number; x1: number; y1: number }[] {
+  const out: { x0: number; y0: number; x1: number; y1: number }[] = [];
+  for (const wd of items.flatMap((it) => wordsFromTextItem(it.str ?? '', it.transform, it.width, it.height))) {
+    const a = ((wd.angleDeg ?? 0) * Math.PI) / 180;
+    const ux = Math.cos(a);
+    const uy = Math.sin(a);
+    const hw = wd.wPt / 2 + wd.hPt * 0.15;
+    const hh = wd.hPt / 2 + wd.hPt * 0.15;
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const [sa, sb] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
+      const pt = raster.toRaster(wd.xPt + ux * hw * sa - uy * hh * sb, wd.yPt + uy * hw * sa + ux * hh * sb);
+      x0 = Math.min(x0, pt.x);
+      y0 = Math.min(y0, pt.y);
+      x1 = Math.max(x1, pt.x);
+      y1 = Math.max(y1, pt.y);
+    }
+    if (x1 > x0 && y1 > y0) out.push({ x0, y0, x1, y1 });
+  }
+  return out;
+}
+
+/**
+ * Tag-outline boxes for the fill: small stroked vector paths (door/window
+ * tags A1/F1/M1, room-number hexagons B02/B07) that hold a text word
+ * inside their outline. Their borders are straight thin ink, so the
+ * text-box rule above would leave them behind to notch the fill; the
+ * engine erases ALL ink inside these boxes instead. Walls never sit
+ * inside a tag, and a wall crossing one is re-bridged by the gap ladder.
+ */
+function tagBoxesFor(
+  raster: RasterPage,
+  vec: {
+    paths: { x0: number; y0: number; x1: number; y1: number; lineWidth: number; fill?: string }[];
+    segs: { x1: number; y1: number; x2: number; y2: number; stroked: boolean; curve: boolean; dashed: boolean }[];
+  } | null,
+  items: { str?: string; transform?: number[]; width?: number; height?: number }[],
+): { x0: number; y0: number; x1: number; y1: number }[] {
+  if (!vec) return [];
+  const words = items.flatMap((it) => wordsFromTextItem(it.str ?? '', it.transform, it.width, it.height));
+  // filled walls are non-white filled paths (grey on JCC); white fills are
+  // just tag/text backgrounds and never count as structure
+  const isWallFill = (fill?: string): boolean => {
+    const m = /^#([0-9a-f]{6})$/i.exec(fill ?? '');
+    if (!m) return false;
+    const [r, g, b] = [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16));
+    return r < 240 || g < 240 || b < 240;
+  };
+  const wallFills = vec.paths.filter((p) => isWallFill(p.fill));
+  // a stroked wall line runs THROUGH a tag box (it extends past it); a
+  // tag's own outline segments are short and contained inside it
+  const wallLineThrough = (x0: number, y0: number, x1: number, y1: number): boolean =>
+    vec.segs.some((s) => {
+      if (!s.stroked || s.curve || s.dashed) return false;
+      if (Math.hypot(s.x2 - s.x1, s.y2 - s.y1) < 25) return false;
+      const sx0 = Math.min(s.x1, s.x2);
+      const sx1 = Math.max(s.x1, s.x2);
+      const sy0 = Math.min(s.y1, s.y2);
+      const sy1 = Math.max(s.y1, s.y2);
+      if (sx1 < x0 || sx0 > x1 || sy1 < y0 || sy0 > y1) return false;
+      return sx0 < x0 - 1 || sx1 > x1 + 1 || sy0 < y0 - 1 || sy1 > y1 + 1;
+    });
+  const out: { x0: number; y0: number; x1: number; y1: number }[] = [];
+  const seen = new Set<string>();
+  for (const path of vec.paths) {
+    const w = path.x1 - path.x0;
+    const h = path.y1 - path.y0;
+    if (w < 8 || w > 40 || h < 8 || h > 40 || path.fill || path.lineWidth > 1.2) continue;
+    // a tag holds its label inside the outline; a bare small square does not
+    const holdsWord = words.some((wd) => wd.xPt >= path.x0 - 2 && wd.xPt <= path.x1 + 2 && wd.yPt >= path.y0 - 2 && wd.yPt <= path.y1 + 2);
+    if (!holdsWord) continue;
+    // a tag sitting ON a wall (a door tag on its jamb, a window tag in
+    // its wall) is left alone: erasing its box would cut the wall and
+    // leak the fill into the next room. Only free-standing tags in open
+    // floor are erased.
+    const onWall =
+      wallFills.some((p) => p.x0 <= path.x1 + 2 && p.x1 >= path.x0 - 2 && p.y0 <= path.y1 + 2 && p.y1 >= path.y0 - 2) ||
+      wallLineThrough(path.x0 - 2, path.y0 - 2, path.x1 + 2, path.y1 + 2);
+    if (onWall) continue;
+    const a = raster.toRaster(path.x0 - 2, path.y0 - 2);
+    const b = raster.toRaster(path.x1 + 2, path.y1 + 2);
+    const box = { x0: Math.min(a.x, b.x), y0: Math.min(a.y, b.y), x1: Math.max(a.x, b.x), y1: Math.max(a.y, b.y) };
+    const key = [box.x0, box.y0, box.x1, box.y1].map((v) => Math.round(v)).join(',');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(box);
+  }
+  return out;
+}
+
+/**
+ * The room name for a filled area: the plan label whose word sits inside
+ * the filled polygon, nearest the click — a room word (STORAGE, OFFICE,
+ * CLASSROOM) or a room tag (B04) first, any other alphabetic label after.
+ * Falls back to "Área N" for the page. That name is the area's label on
+ * the plan and in the table, and the head of its hierarchy group.
+ */
+function roomNameForFill(
+  points: Pt[],
+  items: { str?: string; transform?: number[]; width?: number; height?: number }[],
+  seed: Pt,
+): string {
+  const words = items.flatMap((it) => wordsFromTextItem(it.str ?? '', it.transform, it.width, it.height));
+  let best: { text: string; score: number; d: number } | null = null;
+  for (const wd of words) {
+    const text = wd.text.trim();
+    if ((text.match(/[A-Za-z]/g) ?? []).length < 2) continue;
+    if (/\d\s*(mm|cm|m|m²|ft|in|")/i.test(text) || /scale|\d\s*:\s*\d/i.test(text)) continue;
+    if (!pointInPolygon({ x: wd.xPt, y: wd.yPt }, points)) continue;
+    const score = /^(storage|office|classroom|movement|tech|art|foyer|restroom|wc|bath|kitchen|lobby|hall|corridor|elevator|stair|closet|pantry|laundry)$/i.test(text) || /^B\d+(-\w+)?$/i.test(text) ? 2 : 1;
+    const d = Math.hypot(wd.xPt - seed.x, wd.yPt - seed.y);
+    if (!best || score > best.score || (score === best.score && d < best.d)) best = { text, score, d };
+  }
+  if (best) return best.text.toUpperCase();
+  const n = state.markups.filter((m) => (m.type === 'area' || m.type === 'volume') && m.page === state.pageNum).length + 1;
+  return `Área ${n}`;
+}
+
 async function runFill(p: Pt): Promise<void> {
   hint('Filling…');
   const t0 = performance.now();
@@ -618,14 +785,20 @@ async function runFill(p: Pt): Promise<void> {
     const clickCal = calibrationForMarkup({ id: '', page, type: 'area', label: '', points: [p], createdAt: 0 });
     // CAD layers drawn over the floor (furniture, finish hatching, notes,
     // services, structure above) are left out of the fill's own render, so
-    // they cannot stop it short of the walls; what you see is unchanged
+    // they cannot stop it short of the walls; what you see is unchanged.
+    // The call also passes what it used to leave out: the text boxes
+    // (glyphs never bound the fill) and the tag-outline boxes (a diamond
+    // or hexagon tag is straight ink the text rule cannot erase) — the
+    // fill then follows walls only.
     const fillOn = async (clean: boolean) => {
       const cached = fillRaster && fillRaster.doc === doc && fillRaster.page === page && fillRaster.clean === clean;
       const raster = cached ? fillRaster!.raster : await renderRaster(page, 3, clean ? fillLayers?.config : undefined);
       fillRaster = { doc, page, clean, raster };
       const vec = await getPageVector(page, clean).catch(() => null);
       const bridges = vec ? doorBridgesFor(vec, clickCal?.metersPerPt) : [];
-      return dynamicFill(raster, p, undefined, { labels, bridges, ...(clickCal ? { metersPerPt: clickCal.metersPerPt } : {}) });
+      const textBoxes = textBoxesFor(raster, items);
+      const eraseBoxes = tagBoxesFor(raster, vec, items);
+      return dynamicFill(raster, p, undefined, { labels, bridges, textBoxes, eraseBoxes, ...(clickCal ? { metersPerPt: clickCal.metersPerPt } : {}) });
     };
     let result = await fillOn(!!fillLayers);
     // leaving those layers out can lose a door swing or jamb they carried:
@@ -643,7 +816,7 @@ async function runFill(p: Pt): Promise<void> {
       page: state.pageNum,
       type: 'area',
       layer: getActiveLayer() !== DEFAULT_LAYER ? getActiveLayer() : undefined,
-      label: state.activePreset?.type === 'area' ? state.activePreset.label : 'Filled area',
+      label: state.activePreset?.type === 'area' ? state.activePreset.label : roomNameForFill(result.points, items, p),
       points: result.points,
       createdAt: Date.now(),
       ...nextAreaFill(), // each new fill gets the next colour + texture + opacity

@@ -57,6 +57,17 @@ export interface Markup {
   fillOpacity?: number;
   /** Count markups only: set when this markup is a proposed or confirmed door, Window or space (see inventory.ts). */
   item?: ItemAttrs;
+  /**
+   * Hierarchy: the room (area markup id) this item belongs to, when the
+   * person moved it there by hand. Absent = derived from where the item
+   * sits on the plan (inside a room polygon, else the nearest room).
+   * Rule: an item belongs to the room whose wall it sits in — a door to
+   * the room it opens into (swing side), a window to the room inside its
+   * exterior wall. `roomUncertain` marks the guess the app made when the
+   * swing side could not be determined: "confirm room".
+   */
+  roomId?: string;
+  roomUncertain?: boolean;
 }
 
 export interface Calibration {
