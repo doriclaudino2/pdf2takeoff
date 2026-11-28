@@ -660,105 +660,6 @@ export function clearFillCache(): void {
 }
 
 /**
- * Text boxes for the fill (the call the headless/CLI path already made,
- * but the browser app never did): every text-layer word as a raster box,
- * padded 15% like headless wordBoxesToRaster. The engine erases the thin
- * curvy glyph ink inside them, so room names, dimensions and notes never
- * neck or notch the fill — only walls bound it.
- */
-function textBoxesFor(raster: RasterPage, items: { str?: string; transform?: number[]; width?: number; height?: number }[]): { x0: number; y0: number; x1: number; y1: number }[] {
-  const out: { x0: number; y0: number; x1: number; y1: number }[] = [];
-  for (const wd of items.flatMap((it) => wordsFromTextItem(it.str ?? '', it.transform, it.width, it.height))) {
-    const a = ((wd.angleDeg ?? 0) * Math.PI) / 180;
-    const ux = Math.cos(a);
-    const uy = Math.sin(a);
-    const hw = wd.wPt / 2 + wd.hPt * 0.15;
-    const hh = wd.hPt / 2 + wd.hPt * 0.15;
-    let x0 = Infinity;
-    let y0 = Infinity;
-    let x1 = -Infinity;
-    let y1 = -Infinity;
-    for (const [sa, sb] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
-      const pt = raster.toRaster(wd.xPt + ux * hw * sa - uy * hh * sb, wd.yPt + uy * hw * sa + ux * hh * sb);
-      x0 = Math.min(x0, pt.x);
-      y0 = Math.min(y0, pt.y);
-      x1 = Math.max(x1, pt.x);
-      y1 = Math.max(y1, pt.y);
-    }
-    if (x1 > x0 && y1 > y0) out.push({ x0, y0, x1, y1 });
-  }
-  return out;
-}
-
-/**
- * Tag-outline boxes for the fill: small stroked vector paths (door/window
- * tags A1/F1/M1, room-number hexagons B02/B07) that hold a text word
- * inside their outline. Their borders are straight thin ink, so the
- * text-box rule above would leave them behind to notch the fill; the
- * engine erases ALL ink inside these boxes instead. Walls never sit
- * inside a tag, and a wall crossing one is re-bridged by the gap ladder.
- */
-function tagBoxesFor(
-  raster: RasterPage,
-  vec: {
-    paths: { x0: number; y0: number; x1: number; y1: number; lineWidth: number; fill?: string }[];
-    segs: { x1: number; y1: number; x2: number; y2: number; stroked: boolean; curve: boolean; dashed: boolean }[];
-  } | null,
-  items: { str?: string; transform?: number[]; width?: number; height?: number }[],
-): { x0: number; y0: number; x1: number; y1: number }[] {
-  if (!vec) return [];
-  const words = items.flatMap((it) => wordsFromTextItem(it.str ?? '', it.transform, it.width, it.height));
-  // filled walls are non-white filled paths (grey on JCC); white fills are
-  // just tag/text backgrounds and never count as structure
-  const isWallFill = (fill?: string): boolean => {
-    const m = /^#([0-9a-f]{6})$/i.exec(fill ?? '');
-    if (!m) return false;
-    const [r, g, b] = [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16));
-    return r < 240 || g < 240 || b < 240;
-  };
-  const wallFills = vec.paths.filter((p) => isWallFill(p.fill));
-  // a stroked wall line runs THROUGH a tag box (it extends past it); a
-  // tag's own outline segments are short and contained inside it
-  const wallLineThrough = (x0: number, y0: number, x1: number, y1: number): boolean =>
-    vec.segs.some((s) => {
-      if (!s.stroked || s.curve || s.dashed) return false;
-      if (Math.hypot(s.x2 - s.x1, s.y2 - s.y1) < 25) return false;
-      const sx0 = Math.min(s.x1, s.x2);
-      const sx1 = Math.max(s.x1, s.x2);
-      const sy0 = Math.min(s.y1, s.y2);
-      const sy1 = Math.max(s.y1, s.y2);
-      if (sx1 < x0 || sx0 > x1 || sy1 < y0 || sy0 > y1) return false;
-      return sx0 < x0 - 1 || sx1 > x1 + 1 || sy0 < y0 - 1 || sy1 > y1 + 1;
-    });
-  const out: { x0: number; y0: number; x1: number; y1: number }[] = [];
-  const seen = new Set<string>();
-  for (const path of vec.paths) {
-    const w = path.x1 - path.x0;
-    const h = path.y1 - path.y0;
-    if (w < 8 || w > 40 || h < 8 || h > 40 || path.fill || path.lineWidth > 1.2) continue;
-    // a tag holds its label inside the outline; a bare small square does not
-    const holdsWord = words.some((wd) => wd.xPt >= path.x0 - 2 && wd.xPt <= path.x1 + 2 && wd.yPt >= path.y0 - 2 && wd.yPt <= path.y1 + 2);
-    if (!holdsWord) continue;
-    // a tag sitting ON a wall (a door tag on its jamb, a window tag in
-    // its wall) is left alone: erasing its box would cut the wall and
-    // leak the fill into the next room. Only free-standing tags in open
-    // floor are erased.
-    const onWall =
-      wallFills.some((p) => p.x0 <= path.x1 + 2 && p.x1 >= path.x0 - 2 && p.y0 <= path.y1 + 2 && p.y1 >= path.y0 - 2) ||
-      wallLineThrough(path.x0 - 2, path.y0 - 2, path.x1 + 2, path.y1 + 2);
-    if (onWall) continue;
-    const a = raster.toRaster(path.x0 - 2, path.y0 - 2);
-    const b = raster.toRaster(path.x1 + 2, path.y1 + 2);
-    const box = { x0: Math.min(a.x, b.x), y0: Math.min(a.y, b.y), x1: Math.max(a.x, b.x), y1: Math.max(a.y, b.y) };
-    const key = [box.x0, box.y0, box.x1, box.y1].map((v) => Math.round(v)).join(',');
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(box);
-  }
-  return out;
-}
-
-/**
  * The room name for a filled area: the plan label whose word sits inside
  * the filled polygon, nearest the click — a room word (STORAGE, OFFICE,
  * CLASSROOM) or a room tag (B04) first, any other alphabetic label after.
@@ -799,22 +700,16 @@ async function runFill(p: Pt): Promise<void> {
     const clickCal = calibrationForMarkup({ id: '', page, type: 'area', label: '', points: [p], createdAt: 0 });
     // CAD layers drawn over the floor (furniture, finish hatching, notes,
     // services, structure above) are left out of the fill's own render, so
-    // they cannot stop it short of the walls; what you see is unchanged.
-    // The call also passes what it used to leave out: the text boxes
-    // (glyphs never bound the fill) and the tag-outline boxes (a diamond
-    // or hexagon tag is straight ink the text rule cannot erase) — the
-    // fill then follows walls only.
+    // they cannot stop it short of the walls; what you see is unchanged
     const fillOn = async (clean: boolean) => {
       const cached = fillRaster && fillRaster.doc === doc && fillRaster.page === page && fillRaster.clean === clean;
       const raster = cached ? fillRaster!.raster : await renderRaster(page, 3, clean ? fillLayers?.config : undefined);
       fillRaster = { doc, page, clean, raster };
       const vec = await getPageVector(page, clean).catch(() => null);
       const bridges = vec ? doorBridgesFor(vec, clickCal?.metersPerPt) : [];
-      const textBoxes = textBoxesFor(raster, items);
-      const eraseBoxes = tagBoxesFor(raster, vec, items);
       return {
         raster,
-        result: dynamicFill(raster, p, undefined, { labels, bridges, textBoxes, eraseBoxes, ...(clickCal ? { metersPerPt: clickCal.metersPerPt } : {}) }),
+        result: dynamicFill(raster, p, undefined, { labels, bridges, ...(clickCal ? { metersPerPt: clickCal.metersPerPt } : {}) }),
       };
     };
     let { result, raster: fillRasterUsed } = await fillOn(!!fillLayers);

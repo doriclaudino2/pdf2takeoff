@@ -153,16 +153,6 @@ export interface FillHints {
    * touching a wall makes no false neck; wall ink in the box stays.
    */
   textBoxes?: { x0: number; y0: number; x1: number; y1: number }[];
-  /**
-   * Boxes (raster px) of small vector tag outlines — door and glazing tags
-   * (A1, F1, M1 diamonds), room-number hexagons (B02, B07) and similar
-   * symbols the host read off the vector layer. ALL ink inside is erased
-   * before filling, so a tag outline never bounds the fill or notches its
-   * outline: the fill follows walls only. Tag boxes sit in open floor, so
-   * a wall crossing one is rare; if it happens the gap-closing ladder
-   * bridges the nick like a doorway.
-   */
-  eraseBoxes?: { x0: number; y0: number; x1: number; y1: number }[];
 }
 
 /** Threshold for pixels no closing on the ladder ever turns into wall. */
@@ -1031,18 +1021,6 @@ function pageFill(raster: RasterPage, tolerance: number, hints: FillHints): Page
     const c = raster.toRaster(b.x2, b.y2);
     drawBridge(ink, bridgePx!, w, h, a.x, a.y, c.x, c.y);
   }
-  // Tag outlines first: every pixel inside a host-supplied tag box goes,
-  // before any other analysis — a diamond/hexagon tag is straight thin
-  // ink, so the text-box rule below (curvy ink only) would leave its
-  // outline behind to notch the fill. Erasing first also frees any door
-  // swing arc a tag was touching, so the arc is read as its own piece.
-  for (const b of hints.eraseBoxes ?? []) {
-    const bx0 = Math.max(0, Math.floor(Math.min(b.x0, b.x1)));
-    const bx1 = Math.min(w, Math.ceil(Math.max(b.x0, b.x1)));
-    const by0 = Math.max(0, Math.floor(Math.min(b.y0, b.y1)));
-    const by1 = Math.min(h, Math.ceil(Math.max(b.y0, b.y1)));
-    for (let y = by0; y < by1; y++) for (let i = y * w + bx0, e = y * w + bx1; i < e; i++) ink[i] = 0;
-  }
   // Thin curvy ink: strokes no thicker than a third of the dominant stroke
   // (walls on a filled-wall plan; on a thin-line plan the line weight
   // itself) that lie on no straight run. Glyphs inside the host's text
@@ -1083,36 +1061,17 @@ function pageFill(raster: RasterPage, tolerance: number, hints: FillHints): Page
 /** Per-raster cache of the page-wide state, keyed by the options that change it. */
 const fillCaches = new WeakMap<RasterPage, Map<string, PageFill>>();
 
-export function dynamicFill(raster: RasterPage, seed: Pt, tolerance?: number, hints: FillHints = {}): FillResult {
+export function dynamicFill(raster: RasterPage, seed: Pt, tolerance = 150, hints: FillHints = {}): FillResult {
   const w = raster.width;
   const h = raster.height;
   const data = raster.data;
-  // No "fill type" error exists in this engine: the only fill failures are
-  // the returned { error } strings and the thrown errors the host surfaces
-  // as "Fill failed: …". The failure Dori hits on JCC at the phone's capped
-  // 1 px/pt render is the unbounded-region one: a 1 pt wall anti-aliases
-  // to grey above the 150 luminance ink threshold, so the wall is not ink
-  // and the region leaks (reproduced in Node on the real sheet: the same
-  // seed fills at scale 3 and at tolerance 180, but not at scale 1 / 150).
-  // A global 180 is wrong, though — it breaks other rooms on the same
-  // sheet (grey areas turn to ink the swing-arc eraser then cuts open),
-  // so the default stays 150 and only an unbounded failure retries once
-  // at 180 (see the retry after attempt()).
-  const tol = tolerance ?? 150;
   const s = raster.toRaster(seed.x, seed.y);
   const sx = Math.round(s.x);
   const sy = Math.round(s.y);
   if (sx < 0 || sy < 0 || sx >= w || sy >= h) return { error: 'click inside the drawing' };
   const lum = (i: number) => (data[i * 4] * 299 + data[i * 4 + 1] * 587 + data[i * 4 + 2] * 114) / 1000;
-  if (lum(sy * w + sx) < tol) return { error: 'you clicked on a line — click inside the region' };
+  if (lum(sy * w + sx) < tolerance) return { error: 'you clicked on a line — click inside the region' };
 
-  // the unbounded-region error text, shared so the retry below can tell
-  // that failure apart from the others (invalid boundary, too small, …)
-  const UNBOUNDED_ERROR = 'that region is not bounded by lines on all sides — draw around it with the Area tool instead';
-
-  // one fill attempt at a given ink threshold; the retry below calls it
-  // a second time at 180 when the default threshold leaks
-  const attempt = (effTol: number): FillResult => {
   // the page-wide state is cached per raster and option set: a second fill
   // on the same sheet (the next room, a retry) skips straight to the flood
   let byOpts = fillCaches.get(raster);
@@ -1120,16 +1079,18 @@ export function dynamicFill(raster: RasterPage, seed: Pt, tolerance?: number, hi
     byOpts = new Map();
     fillCaches.set(raster, byOpts);
   }
-  const key = JSON.stringify([effTol, hints.bridges ?? [], hints.textBoxes ?? [], hints.eraseBoxes ?? [], hints.metersPerPt ?? null]);
+  const key = JSON.stringify([tolerance, hints.bridges ?? [], hints.textBoxes ?? [], hints.metersPerPt ?? null]);
   let pf = byOpts.get(key);
   if (!pf || pf.fingerprint !== rasterFingerprint(raster)) {
-    pf = pageFill(raster, effTol, hints);
+    pf = pageFill(raster, tolerance, hints);
     byOpts.set(key, pf);
   }
   const { ink, bridgePx, swingPx, arcs, pxPerPt, thr: thr0, doors, doorsOn } = pf;
   let sheet = doors;
 
-  const unbounded = (): FillResult => ({ error: UNBOUNDED_ERROR });
+  const unbounded = (): FillResult => ({
+    error: 'that region is not bounded by lines on all sides — draw around it with the Area tool instead',
+  });
 
   // flood fill (4-connectivity keeps the boundary tight), boundary = ink with
   // gaps up to 2r closed; the ladder escalates while the fill leaks, and
@@ -1431,19 +1392,6 @@ export function dynamicFill(raster: RasterPage, seed: Pt, tolerance?: number, hi
       ? { doorPx: 2 * (sheetRung || best.rung), doorSource: 'sheet' as const }
       : null;
   return { points, ...(gapR > 0 ? { gapPx: 2 * gapR } : {}), ...(bridged ? { bridged: true } : {}), ...(swung ? { swings: true } : {}), ...(doorRule ?? {}) };
-  };
-
-  const result = attempt(tol);
-  // A fill that leaks at the default threshold is retried once with the
-  // anti-aliased-wall threshold (180): thin walls on a 1 px/pt render are
-  // the usual cause. Only the unbounded failure retries, and only when the
-  // caller left the tolerance unset — an explicit tolerance is honoured
-  // as given, and a retry that still fails keeps the original error.
-  if ('error' in result && result.error === UNBOUNDED_ERROR && tolerance === undefined && pxPerPtOf(raster) < 2) {
-    const retry = attempt(180);
-    if (!('error' in retry)) return retry;
-  }
-  return result;
 }
 
 function shoelace(pts: { x: number; y: number }[]): number {
