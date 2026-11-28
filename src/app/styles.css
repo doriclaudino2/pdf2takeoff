@@ -1300,7 +1300,11 @@ td.empty {
   width: min(430px, calc(100vw - 40px));
 }
 
-.modal-card select,
+/* NOTE: direct child only. An earlier version used ".modal-card select",
+   which also matched the unit select inside .calib-row — width:100% on a
+   flex item made the select take the whole row and crushed the number input
+   to a ~30px strip on iPhone, so the scale could not be typed. */
+.modal-card > select,
 #vpPreset {
   width: 100%;
   margin-bottom: 16px;
@@ -1423,6 +1427,31 @@ td.empty {
   min-height: 52px;
   padding: 14px 12px;
   border-radius: 10px;
+}
+
+/* The unit select in a .calib-row is a flex item next to the number input:
+   it must stay compact (fixed width, never shrink/grow) so the input keeps
+   most of the row — on mobile the input is ~70% of the row, the unit ~84px.
+   (This also fixes the volume-depth modal, which shares .calib-row.) */
+.calib-row select {
+  width: auto;
+  flex: 0 0 88px;
+  min-width: 88px;
+  max-width: 120px;
+  margin-bottom: 0;
+  text-align: center;
+}
+
+@media (max-width: 600px) {
+  .calib-row input[type='text'] {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .calib-row select {
+    flex-basis: 84px;
+    min-width: 84px;
+  }
 }
 
 .calib-row select:focus,

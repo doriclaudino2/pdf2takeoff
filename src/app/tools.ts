@@ -87,18 +87,32 @@ export function initTools(overlay: SVGSVGElement): void {
 
   document.getElementById('calibCancel')?.addEventListener('click', closeCalibModal);
   document.getElementById('calibApply')?.addEventListener('click', applyCalibration);
-  // One tap for the sample plan: its scale is printed on the sheet (1:100,
-  // dimensions in metres), so no typing is needed at all.
+  // One tap for the sample plan: its scale is printed on the sheet
+  // (1:100 on page 1, 1:50 on page 2, dimensions in metres), so no typing
+  // is needed at all. Each page gets its own ratio — applying 1:100 to
+  // page 2 would double every measurement there.
   document.getElementById('calibSampleBtn')?.addEventListener('click', () => {
-    if (!applyRatioToPages(100, 'sample 1:100 @ A4 (12.00 m × 8.00 m)')) {
+    const pages = scalePages();
+    let current = false;
+    for (const p of pages) {
+      const ratio = SAMPLE_SCALES[p] ?? 100;
+      const metersPerPt = metersPerPtForRatioOn(p, ratio);
+      if (metersPerPt === null) continue;
+      state.calibrations.set(p, { metersPerPt, source: `sample 1:${ratio} @ A4 (12.00 m × 8.00 m)` });
+      state.scaleChecks.delete(p);
+      syncCalibration(p, { metersPerPt, source: `sample 1:${ratio} @ A4 (12.00 m × 8.00 m)` });
+      if (p === state.pageNum) current = true;
+    }
+    if (!current) {
       hint(NO_PAPER_HINT);
       return;
     }
+    const ratio = SAMPLE_SCALES[state.pageNum] ?? 100;
     closeCalibModal();
     renderMarkups();
     emit();
-    hint('Scale set: 1:100 · sample plan 12.00 m × 8.00 m — press L for length, A for area');
-    void checkRatioAgainstDimensions(state.pageNum, 100);
+    hint(`Scale set: 1:${ratio} · sample plan 12.00 m × 8.00 m — press L for length, A for area`);
+    void checkRatioAgainstDimensions(state.pageNum, ratio);
   });
   // Taps inside a modal card must never reach the backdrop's close handler:
   // on a phone a tap on the input used to dismiss the modal instead of typing.
@@ -526,9 +540,17 @@ function openCalibModal(): void {
       current.hidden = true;
     }
   }
-  // The sample plan is drawn 1:100 in metres: offer it as one tap, no typing.
+  // The sample plan is drawn in metres: offer its printed scale as one tap,
+  // no typing. The ratio depends on the page — 1:100 on page 1, 1:50 on page 2.
   const sampleBtn = document.getElementById('calibSampleBtn');
-  if (sampleBtn) sampleBtn.hidden = !state.fileName.startsWith('sample-floor-plan');
+  if (sampleBtn) {
+    sampleBtn.hidden = !state.fileName.startsWith('sample-floor-plan');
+    if (!sampleBtn.hidden) {
+      const ratio = SAMPLE_SCALES[state.pageNum] ?? 100;
+      sampleBtn.textContent = `Use sample scale 1:${ratio} (page ${state.pageNum} · 12 m × 8 m plan)`;
+      sampleBtn.title = `The sample plan is drawn 1:${ratio} in metres on this page`;
+    }
+  }
   calibModal.classList.remove('hidden');
   calibUnitSel.value = state.displayUnit === 'ft-in' ? 'ft' : (state.displayUnit as Unit);
   // iOS only opens the keyboard for focus() inside the tap gesture, and the
@@ -559,6 +581,9 @@ function applyScaleToPages(metersPerPt: number, source: string): void {
     syncCalibration(p, { metersPerPt, source });
   }
 }
+
+/** Printed scale of each page of the sample plan: 1:100 on page 1, 1:50 on page 2. */
+const SAMPLE_SCALES: Record<number, number> = { 1: 100, 2: 50 };
 
 const NO_PAPER_HINT =
   "This page is an image that doesn't say how big its paper was, so a ratio like 1:100 can't be used. Click both ends of a dimension you know and type its length.";

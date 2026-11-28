@@ -158,13 +158,22 @@ export async function openSample(): Promise<void> {
   // asking the user to set it from scratch. The regenerated sample also
   // carries this scale in its PDF metadata (see scripts/make-sample.mjs),
   // which loadPdf reads; this covers copies made before that change.
-  if (!state.calibrations.get(1)) {
-    state.calibrations.set(1, {
-      metersPerPt: metersPerPtForRatio(100),
-      source: 'sample 1:100 @ A4 (12.00 m × 8.00 m)',
+  // Page 1 is 1:100, page 2 is 1:50 — both need their own scale, otherwise
+  // opening the modal on page 2 asks the user to type a scale that is
+  // already printed on the sheet.
+  const sampleScales: Array<[number, number]> = [[1, 100], [2, 50]];
+  let setAny = false;
+  for (const [page, ratio] of sampleScales) {
+    if (state.calibrations.get(page)) continue;
+    state.calibrations.set(page, {
+      metersPerPt: metersPerPtForRatio(ratio),
+      source: `sample 1:${ratio} @ A4 (12.00 m × 8.00 m)`,
     });
+    setAny = true;
+  }
+  if (setAny) {
     setTool('pan');
-    $('toolHint').textContent = 'Sample scale set: 1:100 · 12.00 m × 8.00 m — measure straight away (L for length, A for area)';
+    $('toolHint').textContent = 'Sample scale set: 1:100 (p.1) · 1:50 (p.2) · 12.00 m × 8.00 m — measure straight away (L for length, A for area)';
     emit();
   }
 }
